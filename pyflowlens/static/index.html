@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pyflowlens</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><strong>pyflowlens</strong> <span id="project"></span></div>
+  <nav id="traces" aria-label="Recorded runs and requests"></nav>
+</header>
+
+<p id="empty" class="empty">Nothing recorded yet. Use your app (click something in it, or call an endpoint) and the walkthrough appears here.</p>
+
+<div id="app" hidden>
+  <section class="route" aria-label="Path of execution across files">
+    <div id="route-labels"></div>
+    <div id="route-scroll"><svg id="route"></svg></div>
+  </section>
+
+  <div class="controls">
+    <div class="buttons">
+      <button id="first" title="Start (Home)">⏮</button>
+      <button id="back" title="Back (←)">Back</button>
+      <button id="play" title="Play or pause (space)">Play</button>
+      <button id="next" title="Next (→)">Next</button>
+      <button id="over" title="Run the calls made here without stepping into them (O)">Skip over call</button>
+    </div>
+    <input id="slider" type="range" min="0" value="0" aria-label="Position">
+    <output id="counter"></output>
+    <div class="units" role="group" aria-label="Size of each step">
+      <span>Step by</span>
+      <button data-unit="line">Line</button>
+      <button data-unit="section">Section</button>
+      <button data-unit="function">Function</button>
+    </div>
+    <label class="speed">Speed
+      <select id="speed"><option value="1800">Slow</option><option value="900" selected>Normal</option><option value="350">Fast</option></select>
+    </label>
+  </div>
+  <p id="notice" class="notice" hidden></p>
+
+  <main>
+    <aside class="left">
+      <h2>Calls, in order</h2>
+      <ol id="calls"></ol>
+      <h2>Project files</h2>
+      <ul id="files"></ul>
+    </aside>
+
+    <section class="middle">
+      <div id="story" aria-live="polite"></div>
+      <ol id="sections"></ol>
+      <div class="codehead"><span id="codefile"></span><span class="hint">Faded lines did not run this time</span></div>
+      <div id="code"></div>
+    </section>
+
+    <aside class="right">
+      <h2>Variables right now</h2>
+      <div id="vars"></div>
+    </aside>
+  </main>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

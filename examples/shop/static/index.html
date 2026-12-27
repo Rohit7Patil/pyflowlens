@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Tiny shop</title>
+<h1>Tiny shop</h1>
+<p>
+  <button data-add="tea">Add tea</button>
+  <button data-add="coffee">Add coffee</button>
+  <button data-add="mug">Add mug</button>
+  <button id="pay">Check out with SAVE10</button>
+</p>
+<pre id="out">Click a button, then look at pyflowlens.</pre>
+<script>
+  async function send(path, body) {
+    const res = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    document.getElementById("out").textContent = JSON.stringify(await res.json(), null, 2);
+  }
+  document.querySelectorAll("[data-add]").forEach((button) => {
+    button.onclick = () => send("/api/cart", { user: "asha", product: button.dataset.add, qty: 2 });
+  });
+  document.getElementById("pay").onclick = () => send("/api/checkout", { user: "asha", coupon: "SAVE10" });
+</script>

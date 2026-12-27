@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pyflowlens"
+dynamic = ["version"]
+description = "Step-by-step visual walkthroughs of how a Python project executes"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Rohit7Patil" }]
+keywords = ["debugging", "visualization", "tracing", "education", "flask", "fastapi", "django"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Web Environment",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Education",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Debuggers",
+]
+
+[project.optional-dependencies]
+test = ["pytest", "flask", "fastapi", "uvicorn", "django"]
+
+[project.urls]
+Source = "https://github.com/Rohit7Patil/pyflowlens"
+Issues = "https://github.com/Rohit7Patil/pyflowlens/issues"
+
+[project.scripts]
+pyflowlens = "pyflowlens.__main__:main"
+
+[tool.setuptools]
+packages = ["pyflowlens", "pyflowlens.static"]
+
+[tool.setuptools.package-data]
+pyflowlens = ["static/*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "pyflowlens.__version__" }

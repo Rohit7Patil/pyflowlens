@@ -1,0 +1,853 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pyflowlens</title>
+<style>
+:root {
+  --ground: #eef1f4; --panel: #fff; --ink: #17202a; --soft: #5c6875; --rule: #d3dae1;
+  --mark: #ffe15c; --mark-soft: #fff3b0; --changed: #dcf3e8; --changed-ink: #07694a; --bad: #b4232a;
+  --f0: #1d63d8; --f1: #c22a63; --f2: #087a5d; --f3: #7a46cf; --f4: #b35300; --f5: #00758c; --f6: #776800; --f7: #54606c;
+  --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --serif: Charter, "Bitstream Charter", "Iowan Old Style", "Sitka Text", Cambria, Georgia, serif;
+  --mono: ui-monospace, "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #11161c; --panel: #19212a; --ink: #e5ebf1; --soft: #97a4b2; --rule: #2d3844;
+    --mark: #e8c21e; --mark-soft: #4d4312; --changed: #12392c; --changed-ink: #6fe0b4; --bad: #ff8a8f;
+    --f0: #6ea8ff; --f1: #ff77a8; --f2: #4fd3ac; --f3: #b794ff; --f4: #ffa45c; --f5: #52cde3; --f6: #d8c64a; --f7: #a8b4c0;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 14px/1.45 var(--sans); }
+h2 { margin: 0 0 8px; font-size: 13px; font-weight: 650; }
+button, select { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--rule); border-radius: 4px; padding: 4px 10px; cursor: pointer; }
+button:hover { border-color: var(--soft); }
+button:focus-visible, select:focus-visible, input:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--f0); outline-offset: 1px; }
+code { font: 0.9em var(--mono); background: color-mix(in srgb, var(--ink) 8%, transparent); padding: 0 3px; border-radius: 3px; overflow-wrap: anywhere; }
+
+.top { display: flex; gap: 16px; align-items: center; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--rule); }
+.brand { white-space: nowrap; }
+.brand strong { font: 700 17px var(--mono); }
+.brand span { color: var(--soft); margin-left: 6px; }
+#traces { display: flex; gap: 6px; overflow-x: auto; padding: 2px; }
+#traces button { white-space: nowrap; font-family: var(--mono); font-size: 12.5px; }
+#traces button[aria-pressed="true"] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+#traces .status { margin-left: 8px; opacity: 0.75; }
+#traces .fail .status { color: var(--bad); opacity: 1; font-weight: 700; }
+#traces .fresh { border-color: var(--mark); box-shadow: inset 0 -3px var(--mark); }
+.empty { max-width: 46ch; margin: 18vh auto; padding: 0 16px; text-align: center; font: 19px/1.6 var(--serif); }
+
+.route { display: flex; background: var(--panel); border-bottom: 1px solid var(--rule); max-height: 240px; overflow-y: auto; }
+#route-labels { flex: 0 0 190px; min-width: 0; padding: 8px 0 8px 16px; }
+#route-labels div { height: 30px; line-height: 30px; font: 600 12px var(--mono); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; direction: rtl; text-align: left; }
+#route-scroll { flex: 1; overflow-x: auto; overflow-y: hidden; padding: 8px 0; }
+#route { display: block; cursor: pointer; }
+#route text { font: 11px var(--mono); paint-order: stroke; stroke: var(--panel); stroke-width: 3px; }
+
+.controls { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--rule); background: var(--panel); position: sticky; top: 0; z-index: 3; }
+.buttons { display: flex; gap: 4px; }
+#play { min-width: 66px; background: var(--mark); border-color: var(--mark); color: #17202a; font-weight: 650; }
+#slider { flex: 1; min-width: 140px; accent-color: var(--f0); }
+#counter { min-width: 9ch; font-variant-numeric: tabular-nums; color: var(--soft); }
+.units { display: flex; align-items: center; }
+.units span { margin-right: 8px; color: var(--soft); }
+.units button { border-radius: 0; margin-left: -1px; }
+.units button:first-of-type { border-radius: 4px 0 0 4px; }
+.units button:last-of-type { border-radius: 0 4px 4px 0; }
+.units button[aria-pressed="true"] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+.speed { color: var(--soft); }
+.notice { margin: 0; padding: 6px 16px; background: var(--mark-soft); }
+
+main { display: grid; grid-template-columns: minmax(180px, 250px) minmax(0, 1fr) minmax(260px, 380px); align-items: start; }
+aside { padding: 14px 16px; min-width: 0; }
+.left { border-right: 1px solid var(--rule); }
+.right { border-left: 1px solid var(--rule); }
+.middle { background: var(--panel); min-width: 0; }
+
+#calls, #files { list-style: none; margin: 0 0 22px; padding: 0; max-height: 46vh; overflow: auto; }
+#calls li button { display: block; width: 100%; text-align: left; border: 0; background: none; border-left: 3px solid var(--c); border-radius: 0; padding: 2px 6px; font: 12.5px var(--mono); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#calls li button.stack { font-weight: 700; }
+#calls li button.now { background: var(--mark-soft); }
+#calls .ret { color: var(--soft); font-weight: 400; }
+#files li { font: 12px var(--mono); padding: 1px 0; overflow-wrap: anywhere; color: var(--soft); }
+#files li.ran { color: var(--c); font-weight: 650; }
+
+#story { padding: 16px 20px 12px; min-height: 148px; max-height: 320px; overflow: auto; border-bottom: 1px solid var(--rule); }
+#story .where { color: var(--c); font: 650 12.5px var(--mono); margin-bottom: 6px; }
+#story .lead { font: 20px/1.5 var(--serif); max-width: 62ch; margin: 0 0 8px; }
+#story .lead code { font-size: 0.8em; }
+#story .doc { font: italic 15px/1.5 var(--serif); color: var(--soft); margin: 0 0 8px; }
+#story ol, #story ul { font: 15.5px/1.6 var(--serif); margin: 4px 0 8px; padding-left: 22px; max-width: 70ch; }
+#story ul.changes { list-style: none; padding-left: 0; }
+#story ul.changes li { border-left: 3px solid var(--changed-ink); background: var(--changed); padding: 1px 10px; margin-bottom: 3px; width: fit-content; max-width: 100%; }
+#story .error { color: var(--bad); font-weight: 700; }
+
+#sections { position: relative; display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 10px 20px; list-style-position: inside; border-bottom: 1px solid var(--rule); }
+#sections:empty { display: none; }
+#sections li { list-style: none; }
+#sections button { font-size: 12.5px; }
+#sections button[aria-current="true"] { background: var(--mark-soft); border-color: var(--mark); font-weight: 650; }
+#sections button:disabled { opacity: 0.45; cursor: default; }
+.codehead { display: flex; justify-content: space-between; gap: 12px; padding: 8px 20px; font: 650 12.5px var(--mono); }
+.hint { font: 12px var(--sans); color: var(--soft); }
+#code { overflow: auto; max-height: 66vh; padding-bottom: 24px; font: 13px/1.7 var(--mono); position: relative; }
+.ln { display: flex; min-width: max-content; border-left: 4px solid transparent; }
+.ln.insection { border-left-color: var(--c); }
+.ln.now { background: var(--mark-soft); border-left-color: var(--mark); }
+.ln .no { flex: 0 0 46px; text-align: right; padding-right: 12px; color: var(--soft); user-select: none; }
+.ln .times { flex: 0 0 38px; font-size: 11px; color: var(--soft); }
+.ln .src { white-space: pre; padding-right: 20px; }
+.ln.skipped .src { opacity: 0.4; }
+.ln .live { white-space: nowrap; margin-left: 8px; padding: 0 8px; background: var(--changed); color: var(--changed-ink); font-size: 12px; }
+.kw { color: var(--f3); } .st { color: var(--f2); } .cm { color: var(--soft); font-style: italic; } .nu { color: var(--f4); }
+
+#vars h3 { font-size: 12px; color: var(--soft); margin: 14px 0 6px; }
+.var { margin-bottom: 12px; min-width: 0; }
+.var > .name { font: 700 13px var(--mono); display: flex; gap: 8px; align-items: baseline; }
+.tag { font: 600 11px var(--sans); color: var(--changed-ink); background: var(--changed); padding: 0 6px; border-radius: 8px; }
+.val { font: 12.5px var(--mono); overflow-x: auto; margin-top: 3px; }
+.atom { display: inline-block; background: var(--panel); border: 1px solid var(--rule); padding: 1px 7px; max-width: 100%; overflow-wrap: anywhere; }
+.atom.changed { background: var(--changed); border-color: var(--changed-ink); }
+.atom.muted { color: var(--soft); border-style: dashed; }
+.was { color: var(--soft); margin-left: 6px; text-decoration: line-through; }
+table.data { border-collapse: collapse; background: var(--panel); }
+table.data th, table.data td { border: 1px solid var(--rule); padding: 2px 7px; text-align: left; vertical-align: top; }
+table.data th { color: var(--soft); font-weight: 600; }
+table.data td.changed { background: var(--changed); }
+table.data .atom { border: 0; padding: 0; background: none; }
+.row { display: flex; gap: 0; align-items: flex-start; }
+.cell { border: 1px solid var(--rule); margin-right: -1px; background: var(--panel); text-align: center; min-width: 34px; }
+.cell > div:first-child { padding: 3px 7px; }
+.cell .idx { font-size: 10px; color: var(--soft); border-top: 1px solid var(--rule); }
+.cell .atom { border: 0; padding: 0; background: none; white-space: nowrap; }
+.cell.changed { background: var(--changed); }
+.boxtitle { color: var(--soft); font-size: 11.5px; }
+.graph { background: var(--panel); border: 1px solid var(--rule); display: block; }
+.graph text { font: 11.5px var(--mono); fill: var(--ink); }
+
+/* On a wide screen everything stays in view and each panel scrolls by itself. */
+@media (min-width: 1051px) {
+  body { height: 100vh; display: flex; flex-direction: column; }
+  #app { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .top, .route, .controls, .notice { flex: none; }
+  .route { max-height: 21vh; }
+  main { flex: 1; min-height: 380px; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+  aside { overflow: auto; }
+  .middle { display: flex; flex-direction: column; min-height: 0; }
+  /* A fixed height, so the code does not jump up and down while stepping. */
+  #story { flex: 0 0 clamp(112px, 21vh, 280px); min-height: 0; max-height: none; }
+  #sections { flex: none; flex-wrap: nowrap; overflow-x: auto; }
+  #sections button { white-space: nowrap; }
+  .codehead { flex: none; }
+  #code { flex: 1; min-height: 0; max-height: none; }
+  #code::after { content: ""; display: block; height: 30vh; }
+}
+
+@media (max-width: 1050px) {
+  main { grid-template-columns: minmax(0, 1fr); }
+  .middle { order: 1; } .right { order: 2; border: 0; } .left { order: 3; border: 0; }
+  #route-labels { flex-basis: 110px; padding-left: 8px; }
+  .top { flex-wrap: wrap; }
+  #calls, #files { max-height: 260px; }
+}
+
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><strong>pyflowlens</strong> <span id="project"></span></div>
+  <nav id="traces" aria-label="Recorded runs and requests"></nav>
+</header>
+
+<p id="empty" class="empty">Nothing recorded yet. Use your app (click something in it, or call an endpoint) and the walkthrough appears here.</p>
+
+<div id="app" hidden>
+  <section class="route" aria-label="Path of execution across files">
+    <div id="route-labels"></div>
+    <div id="route-scroll"><svg id="route"></svg></div>
+  </section>
+
+  <div class="controls">
+    <div class="buttons">
+      <button id="first" title="Start (Home)">⏮</button>
+      <button id="back" title="Back (←)">Back</button>
+      <button id="play" title="Play or pause (space)">Play</button>
+      <button id="next" title="Next (→)">Next</button>
+      <button id="over" title="Run the calls made here without stepping into them (O)">Skip over call</button>
+    </div>
+    <input id="slider" type="range" min="0" value="0" aria-label="Position">
+    <output id="counter"></output>
+    <div class="units" role="group" aria-label="Size of each step">
+      <span>Step by</span>
+      <button data-unit="line">Line</button>
+      <button data-unit="section">Section</button>
+      <button data-unit="function">Function</button>
+    </div>
+    <label class="speed">Speed
+      <select id="speed"><option value="1800">Slow</option><option value="900" selected>Normal</option><option value="350">Fast</option></select>
+    </label>
+  </div>
+  <p id="notice" class="notice" hidden></p>
+
+  <main>
+    <aside class="left">
+      <h2>Calls, in order</h2>
+      <ol id="calls"></ol>
+      <h2>Project files</h2>
+      <ul id="files"></ul>
+    </aside>
+
+    <section class="middle">
+      <div id="story" aria-live="polite"></div>
+      <ol id="sections"></ol>
+      <div class="codehead"><span id="codefile"></span><span class="hint">Faded lines did not run this time</span></div>
+      <div id="code"></div>
+    </section>
+
+    <aside class="right">
+      <h2>Variables right now</h2>
+      <div id="vars"></div>
+    </aside>
+  </main>
+</div>
+<script>window.PYFLOWLENS_DATA={"session": {"run": "29727-1798352593976822462", "project": "shop", "projectFiles": ["app.py", "services/__init__.py", "services/cart.py", "services/catalog.py", "services/pricing.py"], "traces": [{"id": 1, "kind": "script", "label": "Startup", "done": true, "truncated": false, "steps": 47, "ms": 221.6, "files": ["app.py", "services/__init__.py", "services/cart.py", "services/catalog.py", "services/pricing.py"]}, {"id": 2, "kind": "request", "label": "POST /api/cart", "done": true, "truncated": false, "steps": 26, "ms": 3.0, "files": ["app.py", "services/cart.py", "services/catalog.py"], "origin": "", "status": 200}, {"id": 3, "kind": "request", "label": "POST /api/cart", "done": true, "truncated": false, "steps": 31, "ms": 1.7, "files": ["app.py", "services/cart.py", "services/catalog.py"], "origin": "", "status": 200}, {"id": 4, "kind": "request", "label": "POST /api/checkout", "done": true, "truncated": false, "steps": 40, "ms": 2.2, "files": ["app.py", "services/cart.py", "services/pricing.py"], "origin": "", "status": 200}]}, "traces": {"1": {"id": 1, "kind": "script", "label": "Startup", "done": true, "truncated": false, "steps": 47, "ms": 221.6, "files": ["app.py", "services/__init__.py", "services/cart.py", "services/catalog.py", "services/pricing.py"], "stepList": [{"f": 0, "ev": "call", "line": 1, "set": {}, "n": 0}, {"f": 0, "ev": "line", "line": 1, "n": 1}, {"f": 0, "ev": "line", "line": 2, "n": 2, "set": {"request": {"k": "opaque", "v": "LocalProxy"}}}, {"f": 0, "ev": "line", "line": 4, "n": 3}, {"f": 1, "ev": "call", "line": 1, "set": {}, "n": 4}, {"f": 1, "ev": "line", "line": 0, "n": 5}, {"f": 1, "ev": "return", "line": 0, "value": {"k": "none", "v": "None"}, "n": 6}, {"f": 2, "ev": "call", "line": 1, "set": {}, "n": 7}, {"f": 2, "ev": "line", "line": 1, "n": 8}, {"f": 2, "ev": "line", "line": 3, "n": 9}, {"f": 3, "ev": "call", "line": 1, "set": {}, "n": 10}, {"f": 3, "ev": "line", "line": 1, "n": 11, "set": {"PRODUCTS": {"k": "list", "n": 3, "i": [{"k": "dict", "cls": "dict", "n": 2, "e": [["'name'", {"k": "str", "v": "'tea'"}], ["'price'", {"k": "num", "v": "120"}]]}, {"k": "dict", "cls": "dict", "n": 2, "e": [["'name'", {"k": "str", "v": "'coffee'"}], ["'price'", {"k": "num", "v": "250"}]]}, {"k": "dict", "cls": "dict", "n": 2, "e": [["'name'", {"k": "str", "v": "'mug'"}], ["'price'", {"k": "num", "v": "399"}]]}]}}}, {"f": 3, "ev": "line", "line": 8, "n": 12}, {"f": 3, "ev": "return", "line": 8, "value": {"k": "none", "v": "None"}, "n": 13}, {"f": 2, "ev": "back", "line": 3, "from": 3, "n": 14}, {"f": 2, "ev": "line", "line": 4, "n": 15}, {"f": 4, "ev": "call", "line": 1, "set": {}, "n": 16}, {"f": 4, "ev": "line", "line": 1, "n": 17, "set": {"COUPONS": {"k": "dict", "cls": "dict", "n": 2, "e": [["'SAVE10'", {"k": "num", "v": "10"}], ["'HALF'", {"k": "num", "v": "50"}]]}}}, {"f": 4, "ev": "line", "line": 4, "n": 18}, {"f": 4, "ev": "line", "line": 8, "n": 19}, {"f": 4, "ev": "return", "line": 8, "value": {"k": "none", "v": "None"}, "n": 20}, {"f": 2, "ev": "back", "line": 4, "from": 4, "n": 21}, {"f": 2, "ev": "line", "line": 7, "n": 22}, {"f": 2, "ev": "line", "line": 8, "n": 23}, {"f": 2, "ev": "line", "line": 7, "n": 24}, {"f": 2, "ev": "line", "line": 8, "n": 25}, {"f": 2, "ev": "line", "line": 13, "n": 26, "set": {"CARTS": {"k": "dict", "cls": "dict", "n": 0, "e": []}}}, {"f": 2, "ev": "line", "line": 16, "n": 27}, {"f": 2, "ev": "line", "line": 23, "n": 28}, {"f": 2, "ev": "line", "line": 38, "n": 29}, {"f": 2, "ev": "return", "line": 38, "value": {"k": "none", "v": "None"}, "n": 30}, {"f": 0, "ev": "back", "line": 4, "from": 2, "n": 31}, {"f": 0, "ev": "line", "line": 6, "n": 32, "set": {"app": {"k": "opaque", "v": "Flask"}}}, {"f": 0, "ev": "line", "line": 9, "n": 33}, {"f": 0, "ev": "line", "line": 10, "n": 34}, {"f": 0, "ev": "line", "line": 9, "n": 35}, {"f": 0, "ev": "line", "line": 10, "n": 36}, {"f": 0, "ev": "line", "line": 14, "n": 37}, {"f": 0, "ev": "line", "line": 15, "n": 38}, {"f": 0, "ev": "line", "line": 14, "n": 39}, {"f": 0, "ev": "line", "line": 15, "n": 40}, {"f": 0, "ev": "line", "line": 26, "n": 41}, {"f": 0, "ev": "line", "line": 27, "n": 42}, {"f": 0, "ev": "line", "line": 26, "n": 43}, {"f": 0, "ev": "line", "line": 27, "n": 44}, {"f": 0, "ev": "line", "line": 39, "n": 45}, {"f": 0, "ev": "return", "line": 39, "value": {"k": "none", "v": "None"}, "n": 46}], "frames": [{"id": 0, "name": "app.py (file)", "file": "app.py", "key": "module", "line": 1, "parent": null, "depth": 0, "at": null, "async": false, "ret": {"k": "none", "v": "None"}}, {"id": 1, "name": "__init__.py (file)", "file": "services/__init__.py", "key": "module", "line": 1, "parent": 0, "depth": 1, "at": 4, "async": false, "ret": {"k": "none", "v": "None"}}, {"id": 2, "name": "cart.py (file)", "file": "services/cart.py", "key": "module", "line": 1, "parent": 0, "depth": 1, "at": 4, "async": false, "ret": {"k": "none", "v": "None"}}, {"id": 3, "name": "catalog.py (file)", "file": "services/catalog.py", "key": "module", "line": 1, "parent": 2, "depth": 2, "at": 3, "async": false, "ret": {"k": "none", "v": "None"}}, {"id": 4, "name": "pricing.py (file)", "file": "services/pricing.py", "key": "module", "line": 1, "parent": 2, "depth": 2, "at": 4, "async": false, "ret": {"k": "none", "v": "None"}}]}, "2": {"id": 2, "kind": "request", "label": "POST /api/cart", "done": true, "truncated": false, "steps": 26, "ms": 3.0, "files": ["app.py", "services/cart.py", "services/catalog.py"], "origin": "", "status": 200, "stepList": [{"f": 0, "ev": "call", "line": 14, "set": {}, "n": 0}, {"f": 0, "ev": "line", "line": 16, "n": 1, "set": {"data": {"k": "dict", "cls": "dict", "n": 3, "e": [["'product'", {"k": "str", "v": "'tea'"}], ["'qty'", {"k": "num", "v": "2"}], ["'user'", {"k": "str", "v": "'asha'"}]]}}}, {"f": 0, "ev": "line", "line": 19, "n": 2}, {"f": 0, "ev": "line", "line": 22, "n": 3}, {"f": 1, "ev": "call", "line": 23, "set": {"user": {"k": "str", "v": "'asha'"}, "name": {"k": "str", "v": "'tea'"}, "qty": {"k": "num", "v": "2"}}, "n": 4}, {"f": 1, "ev": "line", "line": 24, "n": 5}, {"f": 2, "ev": "call", "line": 8, "set": {"name": {"k": "str", "v": "'tea'"}, "global PRODUCTS": {"k": "list", "n": 3, "i": [{"k": "dict", "cls": "dict", "n": 2, "e": [["'name'", {"k": "str", "v": "'tea'"}], ["'price'", {"k": "num", "v": "120"}]]}, {"k": "dict", "cls": "dict", "n": 2, "e": [["'name'", {"k": "str", "v": "'coffee'"}], ["'price'", {"k": "num", "v": "250"}]]}, {"k": "dict", "cls": "dict", "n": 2, "e": [["'name'", {"k": "str", "v": "'mug'"}], ["'price'", {"k": "num", "v": "399"}]]}]}}, "n": 6}, {"f": 2, "ev": "line", "line": 10, "n": 7, "set": {"product": {"k": "dict", "cls": "dict", "n": 2, "e": [["'name'", {"k": "str", "v": "'tea'"}], ["'price'", {"k": "num", "v": "120"}]]}}}, {"f": 2, "ev": "line", "line": 11, "n": 8}, {"f": 2, "ev": "line", "line": 12, "n": 9}, {"f": 2, "ev": "return", "line": 12, "value": {"k": "dict", "cls": "dict", "n": 2, "e": [["'name'", {"k": "str", "v": "'tea'"}], ["'price'", {"k": "num", "v": "120"}]]}, "n": 10}, {"f": 1, "ev": "back", "line": 24, "from": 2, "n": 11, "set": {"product": {"k": "dict", "cls": "dict", "n": 2, "e": [["'name'", {"k": "str", "v": "'tea'"}], ["'price'", {"k": "num", "v": "120"}]]}}}, {"f": 1, "ev": "line", "line": 25, "n": 12}, {"f": 3, "ev": "call", "line": 16, "set": {"user": {"k": "str", "v": "'asha'"}, "global CARTS": {"k": "dict", "cls": "dict", "n": 0, "e": []}}, "n": 13}, {"f": 3, "ev": "line", "line": 18, "n": 14}, {"f": 3, "ev": "line", "line": 19, "n": 15, "set": {"global CARTS": {"k": "dict", "cls": "dict", "n": 1, "e": [["'asha'", {"k": "obj", "cls": "Cart", "a": [["user", {"k": "str", "v": "'asha'"}], ["items", {"k": "list", "n": 0, "i": []}]]}]]}}}, {"f": 3, "ev": "line", "line": 20, "n": 16}, {"f": 3, "ev": "return", "line": 20, "value": {"k": "obj", "cls": "Cart", "a": [["user", {"k": "str", "v": "'asha'"}], ["items", {"k": "list", "n": 0, "i": []}]]}, "n": 17}, {"f": 1, "ev": "back", "line": 25, "from": 3, "n": 18, "set": {"cart": {"k": "obj", "cls": "Cart", "a": [["user", {"k": "str", "v": "'asha'"}], ["items", {"k": "list", "n": 0, "i": []}]]}}}, {"f": 1, "ev": "line", "line": 28, "n": 19}, {"f": 1, "ev": "line", "line": 33, "n": 20, "set": {"cart": {"k": "obj", "cls": "Cart", "a": [["user", {"k": "str", "v": "'asha'"}], ["items", {"k": "list", "n": 1, "i": [{"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'tea'"}], ["'price'", {"k": "num", "v": "120"}], ["'qty'", {"k": "num", "v": "2"}]]}]}]]}}}, {"f": 1, "ev": "line", "line": 35, "n": 21}, {"f": 1, "ev": "return", "line": 35, "value": {"k": "obj", "cls": "Cart", "a": [["user", {"k": "str", "v": "'asha'"}], ["items", {"k": "list", "n": 1, "i": [{"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'tea'"}], ["'price'", {"k": "num", "v": "120"}], ["'qty'", {"k": "num", "v": "2"}]]}]}]]}, "n": 22}, {"f": 0, "ev": "back", "line": 22, "from": 1, "n": 23, "set": {"cart": {"k": "obj", "cls": "Cart", "a": [["user", {"k": "str", "v": "'asha'"}], ["items", {"k": "list", "n": 1, "i": [{"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'tea'"}], ["'price'", {"k": "num", "v": "120"}], ["'qty'", {"k": "num", "v": "2"}]]}]}]]}}}, {"f": 0, "ev": "line", "line": 23, "n": 24}, {"f": 0, "ev": "return", "line": 23, "value": {"k": "opaque", "v": "Response"}, "n": 25}], "frames": [{"id": 0, "name": "add_to_cart", "file": "app.py", "key": "14", "line": 14, "parent": null, "depth": 0, "at": null, "async": false, "ret": {"k": "opaque", "v": "Response"}}, {"id": 1, "name": "add_item", "file": "services/cart.py", "key": "23", "line": 23, "parent": 0, "depth": 1, "at": 22, "async": false, "ret": {"k": "obj", "cls": "Cart", "a": [["user", {"k": "str", "v": "'asha'"}], ["items", {"k": "list", "n": 1, "i": [{"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'tea'"}], ["'price'", {"k": "num", "v": "120"}], ["'qty'", {"k": "num", "v": "2"}]]}]}]]}}, {"id": 2, "name": "find_product", "file": "services/catalog.py", "key": "8", "line": 8, "parent": 1, "depth": 2, "at": 24, "async": false, "ret": {"k": "dict", "cls": "dict", "n": 2, "e": [["'name'", {"k": "str", "v": "'tea'"}], ["'price'", {"k": "num", "v": "120"}]]}}, {"id": 3, "name": "cart_for", "file": "services/cart.py", "key": "16", "line": 16, "parent": 1, "depth": 2, "at": 25, "async": false, "ret": {"k": "obj", "cls": "Cart", "a": [["user", {"k": "str", "v": "'asha'"}], ["items", {"k": "list", "n": 0, "i": []}]]}}]}, "3": {"id": 3, "kind": "request", "label": "POST /api/cart", "done": true, "truncated": false, "steps": 31, "ms": 1.7, "files": ["app.py", "services/cart.py", "services/catalog.py"], "origin": "", "status": 200, "stepList": [{"f": 0, "ev": "call", "line": 14, "set": {}, "n": 0}, {"f": 0, "ev": "line", "line": 16, "n": 1, "set": {"data": {"k": "dict", "cls": "dict", "n": 3, "e": [["'product'", {"k": "str", "v": "'mug'"}], ["'qty'", {"k": "num", "v": "1"}], ["'user'", {"k": "str", "v": "'asha'"}]]}}}, {"f": 0, "ev": "line", "line": 19, "n": 2}, {"f": 0, "ev": "line", "line": 22, "n": 3}, {"f": 1, "ev": "call", "line": 23, "set": {"user": {"k": "str", "v": "'asha'"}, "name": {"k": "str", "v": "'mug'"}, "qty": {"k": "num", "v": "1"}}, "n": 4}, {"f": 1, "ev": "line", "line": 24, "n": 5}, {"f": 2, "ev": "call", "line": 8, "set": {"name": {"k": "str", "v": "'mug'"}, "global PRODUCTS": {"k": "list", "n": 3, "i": [{"k": "dict", "cls": "dict", "n": 2, "e": [["'name'", {"k": "str", "v": "'tea'"}], ["'price'", {"k": "num", "v": "120"}]]}, {"k": "dict", "cls": "dict", "n": 2, "e": [["'name'", {"k": "str", "v": "'coffee'"}], ["'price'", {"k": "num", "v": "250"}]]}, {"k": "dict", "cls": "dict", "n": 2, "e": [["'name'", {"k": "str", "v": "'mug'"}], ["'price'", {"k": "num", "v": "399"}]]}]}}, "n": 6}, {"f": 2, "ev": "line", "line": 10, "n": 7, "set": {"product": {"k": "dict", "cls": "dict", "n": 2, "e": [["'name'", {"k": "str", "v": "'tea'"}], ["'price'", {"k": "num", "v": "120"}]]}}}, {"f": 2, "ev": "line", "line": 11, "n": 8}, {"f": 2, "ev": "line", "line": 10, "n": 9, "set": {"product": {"k": "dict", "cls": "dict", "n": 2, "e": [["'name'", {"k": "str", "v": "'coffee'"}], ["'price'", {"k": "num", "v": "250"}]]}}}, {"f": 2, "ev": "line", "line": 11, "n": 10}, {"f": 2, "ev": "line", "line": 10, "n": 11, "set": {"product": {"k": "dict", "cls": "dict", "n": 2, "e": [["'name'", {"k": "str", "v": "'mug'"}], ["'price'", {"k": "num", "v": "399"}]]}}}, {"f": 2, "ev": "line", "line": 11, "n": 12}, {"f": 2, "ev": "line", "line": 12, "n": 13}, {"f": 2, "ev": "return", "line": 12, "value": {"k": "dict", "cls": "dict", "n": 2, "e": [["'name'", {"k": "str", "v": "'mug'"}], ["'price'", {"k": "num", "v": "399"}]]}, "n": 14}, {"f": 1, "ev": "back", "line": 24, "from": 2, "n": 15, "set": {"product": {"k": "dict", "cls": "dict", "n": 2, "e": [["'name'", {"k": "str", "v": "'mug'"}], ["'price'", {"k": "num", "v": "399"}]]}}}, {"f": 1, "ev": "line", "line": 25, "n": 16}, {"f": 3, "ev": "call", "line": 16, "set": {"user": {"k": "str", "v": "'asha'"}, "global CARTS": {"k": "dict", "cls": "dict", "n": 1, "e": [["'asha'", {"k": "obj", "cls": "Cart", "a": [["user", {"k": "str", "v": "'asha'"}], ["items", {"k": "list", "n": 1, "i": [{"k": "more", "v": "dict of 3"}]}]]}]]}}, "n": 17}, {"f": 3, "ev": "line", "line": 18, "n": 18}, {"f": 3, "ev": "line", "line": 20, "n": 19}, {"f": 3, "ev": "return", "line": 20, "value": {"k": "obj", "cls": "Cart", "a": [["user", {"k": "str", "v": "'asha'"}], ["items", {"k": "list", "n": 1, "i": [{"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'tea'"}], ["'price'", {"k": "num", "v": "120"}], ["'qty'", {"k": "num", "v": "2"}]]}]}]]}, "n": 20}, {"f": 1, "ev": "back", "line": 25, "from": 3, "n": 21, "set": {"cart": {"k": "obj", "cls": "Cart", "a": [["user", {"k": "str", "v": "'asha'"}], ["items", {"k": "list", "n": 1, "i": [{"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'tea'"}], ["'price'", {"k": "num", "v": "120"}], ["'qty'", {"k": "num", "v": "2"}]]}]}]]}}}, {"f": 1, "ev": "line", "line": 28, "n": 22, "set": {"item": {"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'tea'"}], ["'price'", {"k": "num", "v": "120"}], ["'qty'", {"k": "num", "v": "2"}]]}}}, {"f": 1, "ev": "line", "line": 29, "n": 23}, {"f": 1, "ev": "line", "line": 28, "n": 24}, {"f": 1, "ev": "line", "line": 33, "n": 25, "set": {"cart": {"k": "obj", "cls": "Cart", "a": [["user", {"k": "str", "v": "'asha'"}], ["items", {"k": "list", "n": 2, "i": [{"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'tea'"}], ["'price'", {"k": "num", "v": "120"}], ["'qty'", {"k": "num", "v": "2"}]]}, {"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'mug'"}], ["'price'", {"k": "num", "v": "399"}], ["'qty'", {"k": "num", "v": "1"}]]}]}]]}}}, {"f": 1, "ev": "line", "line": 35, "n": 26}, {"f": 1, "ev": "return", "line": 35, "value": {"k": "obj", "cls": "Cart", "a": [["user", {"k": "str", "v": "'asha'"}], ["items", {"k": "list", "n": 2, "i": [{"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'tea'"}], ["'price'", {"k": "num", "v": "120"}], ["'qty'", {"k": "num", "v": "2"}]]}, {"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'mug'"}], ["'price'", {"k": "num", "v": "399"}], ["'qty'", {"k": "num", "v": "1"}]]}]}]]}, "n": 27}, {"f": 0, "ev": "back", "line": 22, "from": 1, "n": 28, "set": {"cart": {"k": "obj", "cls": "Cart", "a": [["user", {"k": "str", "v": "'asha'"}], ["items", {"k": "list", "n": 2, "i": [{"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'tea'"}], ["'price'", {"k": "num", "v": "120"}], ["'qty'", {"k": "num", "v": "2"}]]}, {"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'mug'"}], ["'price'", {"k": "num", "v": "399"}], ["'qty'", {"k": "num", "v": "1"}]]}]}]]}}}, {"f": 0, "ev": "line", "line": 23, "n": 29}, {"f": 0, "ev": "return", "line": 23, "value": {"k": "opaque", "v": "Response"}, "n": 30}], "frames": [{"id": 0, "name": "add_to_cart", "file": "app.py", "key": "14", "line": 14, "parent": null, "depth": 0, "at": null, "async": false, "ret": {"k": "opaque", "v": "Response"}}, {"id": 1, "name": "add_item", "file": "services/cart.py", "key": "23", "line": 23, "parent": 0, "depth": 1, "at": 22, "async": false, "ret": {"k": "obj", "cls": "Cart", "a": [["user", {"k": "str", "v": "'asha'"}], ["items", {"k": "list", "n": 2, "i": [{"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'tea'"}], ["'price'", {"k": "num", "v": "120"}], ["'qty'", {"k": "num", "v": "2"}]]}, {"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'mug'"}], ["'price'", {"k": "num", "v": "399"}], ["'qty'", {"k": "num", "v": "1"}]]}]}]]}}, {"id": 2, "name": "find_product", "file": "services/catalog.py", "key": "8", "line": 8, "parent": 1, "depth": 2, "at": 24, "async": false, "ret": {"k": "dict", "cls": "dict", "n": 2, "e": [["'name'", {"k": "str", "v": "'mug'"}], ["'price'", {"k": "num", "v": "399"}]]}}, {"id": 3, "name": "cart_for", "file": "services/cart.py", "key": "16", "line": 16, "parent": 1, "depth": 2, "at": 25, "async": false, "ret": {"k": "obj", "cls": "Cart", "a": [["user", {"k": "str", "v": "'asha'"}], ["items", {"k": "list", "n": 1, "i": [{"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'tea'"}], ["'price'", {"k": "num", "v": "120"}], ["'qty'", {"k": "num", "v": "2"}]]}]}]]}}]}, "4": {"id": 4, "kind": "request", "label": "POST /api/checkout", "done": true, "truncated": false, "steps": 40, "ms": 2.2, "files": ["app.py", "services/cart.py", "services/pricing.py"], "origin": "", "status": 200, "stepList": [{"f": 0, "ev": "call", "line": 26, "set": {}, "n": 0}, {"f": 0, "ev": "line", "line": 28, "n": 1, "set": {"data": {"k": "dict", "cls": "dict", "n": 2, "e": [["'coupon'", {"k": "str", "v": "'SAVE10'"}], ["'user'", {"k": "str", "v": "'asha'"}]]}}}, {"f": 0, "ev": "line", "line": 29, "n": 2}, {"f": 1, "ev": "call", "line": 16, "set": {"user": {"k": "str", "v": "'asha'"}, "global CARTS": {"k": "dict", "cls": "dict", "n": 1, "e": [["'asha'", {"k": "obj", "cls": "Cart", "a": [["user", {"k": "str", "v": "'asha'"}], ["items", {"k": "list", "n": 2, "i": [{"k": "more", "v": "dict of 3"}, {"k": "more", "v": "dict of 3"}]}]]}]]}}, "n": 3}, {"f": 1, "ev": "line", "line": 18, "n": 4}, {"f": 1, "ev": "line", "line": 20, "n": 5}, {"f": 1, "ev": "return", "line": 20, "value": {"k": "obj", "cls": "Cart", "a": [["user", {"k": "str", "v": "'asha'"}], ["items", {"k": "list", "n": 2, "i": [{"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'tea'"}], ["'price'", {"k": "num", "v": "120"}], ["'qty'", {"k": "num", "v": "2"}]]}, {"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'mug'"}], ["'price'", {"k": "num", "v": "399"}], ["'qty'", {"k": "num", "v": "1"}]]}]}]]}, "n": 6}, {"f": 0, "ev": "back", "line": 29, "from": 1, "n": 7, "set": {"cart": {"k": "obj", "cls": "Cart", "a": [["user", {"k": "str", "v": "'asha'"}], ["items", {"k": "list", "n": 2, "i": [{"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'tea'"}], ["'price'", {"k": "num", "v": "120"}], ["'qty'", {"k": "num", "v": "2"}]]}, {"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'mug'"}], ["'price'", {"k": "num", "v": "399"}], ["'qty'", {"k": "num", "v": "1"}]]}]}]]}}}, {"f": 0, "ev": "line", "line": 31, "n": 8}, {"f": 0, "ev": "line", "line": 32, "n": 9}, {"f": 2, "ev": "call", "line": 38, "set": {"cart": {"k": "obj", "cls": "Cart", "a": [["user", {"k": "str", "v": "'asha'"}], ["items", {"k": "list", "n": 2, "i": [{"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'tea'"}], ["'price'", {"k": "num", "v": "120"}], ["'qty'", {"k": "num", "v": "2"}]]}, {"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'mug'"}], ["'price'", {"k": "num", "v": "399"}], ["'qty'", {"k": "num", "v": "1"}]]}]}]]}, "coupon": {"k": "str", "v": "'SAVE10'"}}, "n": 10}, {"f": 2, "ev": "line", "line": 39, "n": 11}, {"f": 2, "ev": "line", "line": 43, "n": 12, "set": {"total": {"k": "num", "v": "0"}}}, {"f": 2, "ev": "line", "line": 44, "n": 13, "set": {"item": {"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'tea'"}], ["'price'", {"k": "num", "v": "120"}], ["'qty'", {"k": "num", "v": "2"}]]}}}, {"f": 2, "ev": "line", "line": 45, "n": 14}, {"f": 3, "ev": "call", "line": 4, "set": {"item": {"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'tea'"}], ["'price'", {"k": "num", "v": "120"}], ["'qty'", {"k": "num", "v": "2"}]]}}, "n": 15}, {"f": 3, "ev": "line", "line": 5, "n": 16}, {"f": 3, "ev": "return", "line": 5, "value": {"k": "num", "v": "240"}, "n": 17}, {"f": 2, "ev": "back", "line": 45, "from": 3, "n": 18, "set": {"total": {"k": "num", "v": "240"}}}, {"f": 2, "ev": "line", "line": 44, "n": 19, "set": {"item": {"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'mug'"}], ["'price'", {"k": "num", "v": "399"}], ["'qty'", {"k": "num", "v": "1"}]]}}}, {"f": 2, "ev": "line", "line": 45, "n": 20}, {"f": 4, "ev": "call", "line": 4, "set": {"item": {"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'mug'"}], ["'price'", {"k": "num", "v": "399"}], ["'qty'", {"k": "num", "v": "1"}]]}}, "n": 21}, {"f": 4, "ev": "line", "line": 5, "n": 22}, {"f": 4, "ev": "return", "line": 5, "value": {"k": "num", "v": "399"}, "n": 23}, {"f": 2, "ev": "back", "line": 45, "from": 4, "n": 24, "set": {"total": {"k": "num", "v": "639"}}}, {"f": 2, "ev": "line", "line": 44, "n": 25}, {"f": 2, "ev": "line", "line": 47, "n": 26}, {"f": 5, "ev": "call", "line": 8, "set": {"total": {"k": "num", "v": "639"}, "coupon": {"k": "str", "v": "'SAVE10'"}, "global COUPONS": {"k": "dict", "cls": "dict", "n": 2, "e": [["'SAVE10'", {"k": "num", "v": "10"}], ["'HALF'", {"k": "num", "v": "50"}]]}}, "n": 27}, {"f": 5, "ev": "line", "line": 10, "n": 28, "set": {"percent": {"k": "num", "v": "10"}}}, {"f": 5, "ev": "line", "line": 11, "n": 29, "set": {"discount": {"k": "num", "v": "63"}}}, {"f": 5, "ev": "line", "line": 12, "n": 30}, {"f": 5, "ev": "return", "line": 12, "value": {"k": "num", "v": "576"}, "n": 31}, {"f": 2, "ev": "back", "line": 47, "from": 5, "n": 32, "set": {"total": {"k": "num", "v": "576"}}}, {"f": 2, "ev": "line", "line": 48, "n": 33, "set": {"receipt": {"k": "dict", "cls": "dict", "n": 3, "e": [["'user'", {"k": "str", "v": "'asha'"}], ["'lines'", {"k": "num", "v": "2"}], ["'total'", {"k": "num", "v": "576"}]]}}}, {"f": 2, "ev": "line", "line": 49, "n": 34, "set": {"cart": {"k": "obj", "cls": "Cart", "a": [["user", {"k": "str", "v": "'asha'"}], ["items", {"k": "list", "n": 0, "i": []}]]}}}, {"f": 2, "ev": "line", "line": 50, "n": 35}, {"f": 2, "ev": "return", "line": 50, "value": {"k": "dict", "cls": "dict", "n": 3, "e": [["'user'", {"k": "str", "v": "'asha'"}], ["'lines'", {"k": "num", "v": "2"}], ["'total'", {"k": "num", "v": "576"}]]}, "n": 36}, {"f": 0, "ev": "back", "line": 32, "from": 2, "n": 37, "set": {"cart": {"k": "obj", "cls": "Cart", "a": [["user", {"k": "str", "v": "'asha'"}], ["items", {"k": "list", "n": 0, "i": []}]]}, "receipt": {"k": "dict", "cls": "dict", "n": 3, "e": [["'user'", {"k": "str", "v": "'asha'"}], ["'lines'", {"k": "num", "v": "2"}], ["'total'", {"k": "num", "v": "576"}]]}}}, {"f": 0, "ev": "line", "line": 36, "n": 38}, {"f": 0, "ev": "return", "line": 36, "value": {"k": "opaque", "v": "Response"}, "n": 39}], "frames": [{"id": 0, "name": "pay", "file": "app.py", "key": "26", "line": 26, "parent": null, "depth": 0, "at": null, "async": false, "ret": {"k": "opaque", "v": "Response"}}, {"id": 1, "name": "cart_for", "file": "services/cart.py", "key": "16", "line": 16, "parent": 0, "depth": 1, "at": 29, "async": false, "ret": {"k": "obj", "cls": "Cart", "a": [["user", {"k": "str", "v": "'asha'"}], ["items", {"k": "list", "n": 2, "i": [{"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'tea'"}], ["'price'", {"k": "num", "v": "120"}], ["'qty'", {"k": "num", "v": "2"}]]}, {"k": "dict", "cls": "dict", "n": 3, "e": [["'name'", {"k": "str", "v": "'mug'"}], ["'price'", {"k": "num", "v": "399"}], ["'qty'", {"k": "num", "v": "1"}]]}]}]]}}, {"id": 2, "name": "checkout", "file": "services/cart.py", "key": "38", "line": 38, "parent": 0, "depth": 1, "at": 32, "async": false, "ret": {"k": "dict", "cls": "dict", "n": 3, "e": [["'user'", {"k": "str", "v": "'asha'"}], ["'lines'", {"k": "num", "v": "2"}], ["'total'", {"k": "num", "v": "576"}]]}}, {"id": 3, "name": "line_total", "file": "services/pricing.py", "key": "4", "line": 4, "parent": 2, "depth": 2, "at": 45, "async": false, "ret": {"k": "num", "v": "240"}}, {"id": 4, "name": "line_total", "file": "services/pricing.py", "key": "4", "line": 4, "parent": 2, "depth": 2, "at": 45, "async": false, "ret": {"k": "num", "v": "399"}}, {"id": 5, "name": "apply_coupon", "file": "services/pricing.py", "key": "8", "line": 8, "parent": 2, "depth": 2, "at": 47, "async": false, "ret": {"k": "num", "v": "576"}}]}}, "files": {"app.py": {"source": "\"\"\"A tiny shop: a web page in static/ that talks to this Flask API.\"\"\"\nfrom flask import Flask, jsonify, request\n\nfrom services.cart import add_item, cart_for, checkout\n\napp = Flask(__name__, static_folder=\"static\", static_url_path=\"\")\n\n\n@app.get(\"/\")\ndef home():\n    return app.send_static_file(\"index.html\")\n\n\n@app.post(\"/api/cart\")\ndef add_to_cart():\n    data = request.get_json()\n\n    # Check the request\n    if \"product\" not in data:\n        return jsonify(error=\"no product\"), 400\n\n    cart = add_item(data[\"user\"], data[\"product\"], data.get(\"qty\", 1))\n    return jsonify(items=cart.items)\n\n\n@app.post(\"/api/checkout\")\ndef pay():\n    data = request.get_json()\n    cart = cart_for(data[\"user\"])\n\n    try:\n        receipt = checkout(cart, data.get(\"coupon\"))\n    except ValueError as error:\n        return jsonify(error=str(error)), 400\n\n    return jsonify(receipt)\n\n\nif __name__ == \"__main__\":\n    app.run(port=5050, debug=False)\n", "notes": {"2": {"kind": "import", "text": "Loads `Flask, jsonify, request`"}, "4": {"kind": "import", "text": "Loads `add_item, cart_for, checkout`"}, "6": {"kind": "assign", "text": "Calls `Flask(__name__, static_folder='static', static_\u2026` and stores it in `app`"}, "10": {"kind": "def", "text": "Defines the function `home` (it does not run yet)"}, "11": {"kind": "return", "text": "Prepares the result `app.send_static_file('index.html')`"}, "15": {"kind": "def", "text": "Defines the function `add_to_cart` (it does not run yet)"}, "16": {"kind": "assign", "text": "Calls `request.get_json()` and stores it in `data`"}, "19": {"kind": "if", "text": "Checks whether `'product' not in data`", "body": [20, 20]}, "20": {"kind": "return", "text": "Prepares the result `(jsonify(error='no product'), 400)`"}, "22": {"kind": "assign", "text": "Calls `add_item(data['user'], data['product'], data.ge\u2026` and stores it in `cart`"}, "23": {"kind": "return", "text": "Prepares the result `jsonify(items=cart.items)`"}, "27": {"kind": "def", "text": "Defines the function `pay` (it does not run yet)"}, "28": {"kind": "assign", "text": "Calls `request.get_json()` and stores it in `data`"}, "29": {"kind": "assign", "text": "Calls `cart_for(data['user'])` and stores it in `cart`"}, "31": {"kind": "try", "text": "Starts a block whose errors are handled below"}, "32": {"kind": "assign", "text": "Calls `checkout(cart, data.get('coupon'))` and stores it in `receipt`"}, "33": {"kind": "except", "text": "Catches `ValueError`"}, "34": {"kind": "return", "text": "Prepares the result `(jsonify(error=str(error)), 400)`"}, "36": {"kind": "return", "text": "Prepares the result `jsonify(receipt)`"}, "39": {"kind": "if", "text": "Checks whether `__name__ == '__main__'`", "body": [40, 40]}, "40": {"kind": "call", "text": "Calls `app.run(port=5050, debug=False)`"}}, "functions": {"module": {"doc": "A tiny shop: a web page in static/ that talks to this Flask API.", "sections": [{"start": 2, "end": 2, "title": "Imports"}, {"start": 4, "end": 4, "title": "Imports"}, {"start": 6, "end": 6, "title": "Set app"}, {"start": 9, "end": 11, "title": "Define home"}, {"start": 14, "end": 23, "title": "Define add_to_cart"}, {"start": 26, "end": 36, "title": "Define pay"}, {"start": 39, "end": 40, "title": "Check __name__ == '__main__'"}]}, "9": {"doc": "", "sections": [{"start": 11, "end": 11, "title": "Return the result"}]}, "14": {"doc": "", "sections": [{"start": 16, "end": 16, "title": "Set data"}, {"start": 19, "end": 20, "title": "Check the request"}, {"start": 22, "end": 23, "title": "Finish and return"}]}, "26": {"doc": "", "sections": [{"start": 28, "end": 29, "title": "Set data, cart"}, {"start": 31, "end": 34, "title": "Try, and handle errors"}, {"start": 36, "end": 36, "title": "Return the result"}]}}, "stmt": {"2": 2, "4": 4, "6": 6, "10": 10, "11": 11, "15": 15, "16": 16, "19": 19, "20": 20, "22": 22, "23": 23, "27": 27, "28": 28, "29": 29, "31": 31, "32": 32, "33": 33, "34": 34, "36": 36, "39": 39, "40": 40}}, "services/__init__.py": {"source": "", "notes": {}, "functions": {"module": {"doc": "", "sections": []}}, "stmt": {}}, "services/cart.py": {"source": "from dataclasses import dataclass, field\n\nfrom services.catalog import find_product\nfrom services.pricing import apply_coupon, line_total\n\n\n@dataclass\nclass Cart:\n    user: str\n    items: list = field(default_factory=list)\n\n\nCARTS = {}\n\n\ndef cart_for(user):\n    \"\"\"Return the user's cart, creating it the first time.\"\"\"\n    if user not in CARTS:\n        CARTS[user] = Cart(user)\n    return CARTS[user]\n\n\ndef add_item(user, name, qty):\n    product = find_product(name)\n    cart = cart_for(user)\n\n    # Merge with an existing line, or add a new one\n    for item in cart.items:\n        if item[\"name\"] == name:\n            item[\"qty\"] += qty\n            break\n    else:\n        cart.items.append({\"name\": name, \"price\": product[\"price\"], \"qty\": qty})\n\n    return cart\n\n\ndef checkout(cart, coupon):\n    if not cart.items:\n        raise ValueError(\"your cart is empty\")\n\n    # Add up every line\n    total = 0\n    for item in cart.items:\n        total += line_total(item)\n\n    total = apply_coupon(total, coupon)\n    receipt = {\"user\": cart.user, \"lines\": len(cart.items), \"total\": total}\n    cart.items.clear()\n    return receipt\n", "notes": {"1": {"kind": "import", "text": "Loads `dataclass, field`"}, "3": {"kind": "import", "text": "Loads `find_product`"}, "4": {"kind": "import", "text": "Loads `apply_coupon, line_total`"}, "8": {"kind": "def", "text": "Defines the class `Cart`"}, "9": {"kind": "declare", "text": "Declares `user`"}, "10": {"kind": "assign", "text": "Calls `field(default_factory=list)` and stores it in `items`"}, "13": {"kind": "assign", "text": "Stores `{}` in `CARTS`"}, "16": {"kind": "def", "text": "Defines the function `cart_for` (it does not run yet)"}, "18": {"kind": "if", "text": "Checks whether `user not in CARTS`", "body": [19, 19]}, "19": {"kind": "assign", "text": "Calls `Cart(user)` and stores it in `CARTS[user]`"}, "20": {"kind": "return", "text": "Prepares the result `CARTS[user]`"}, "23": {"kind": "def", "text": "Defines the function `add_item` (it does not run yet)"}, "24": {"kind": "assign", "text": "Calls `find_product(name)` and stores it in `product`"}, "25": {"kind": "assign", "text": "Calls `cart_for(user)` and stores it in `cart`"}, "28": {"kind": "for", "text": "Takes the next item from `cart.items` as `item`", "body": [29, 31]}, "29": {"kind": "if", "text": "Checks whether `item['name'] == name`", "body": [30, 31]}, "30": {"kind": "assign", "text": "Adds `qty` to `item['qty']`"}, "31": {"kind": "other", "text": "Stops the loop early"}, "33": {"kind": "call", "text": "Adds `{'name': name, 'price': product\u2026` to the end of `cart.items`"}, "35": {"kind": "return", "text": "Prepares the result `cart`"}, "38": {"kind": "def", "text": "Defines the function `checkout` (it does not run yet)"}, "39": {"kind": "if", "text": "Checks whether `not cart.items`", "body": [40, 40]}, "40": {"kind": "raise", "text": "Raises an error: `ValueError('your cart is empty')`"}, "43": {"kind": "assign", "text": "Stores `0` in `total`"}, "44": {"kind": "for", "text": "Takes the next item from `cart.items` as `item`", "body": [45, 45]}, "45": {"kind": "assign", "text": "Adds `line_total(item)` to `total`"}, "47": {"kind": "assign", "text": "Calls `apply_coupon(total, coupon)` and stores it in `total`"}, "48": {"kind": "assign", "text": "Stores `{'user': cart.user, 'lines': len(cart.items), '\u2026` in `receipt`"}, "49": {"kind": "call", "text": "Empties `cart.items`"}, "50": {"kind": "return", "text": "Prepares the result `receipt`"}}, "functions": {"module": {"doc": "", "sections": [{"start": 1, "end": 1, "title": "Imports"}, {"start": 3, "end": 4, "title": "Imports"}, {"start": 7, "end": 10, "title": "Define Cart"}, {"start": 13, "end": 13, "title": "Set CARTS"}, {"start": 16, "end": 20, "title": "Define cart_for"}, {"start": 23, "end": 35, "title": "Define add_item"}, {"start": 38, "end": 50, "title": "Define checkout"}]}, "16": {"doc": "Return the user's cart, creating it the first time.", "sections": [{"start": 18, "end": 19, "title": "Check user not in CARTS"}, {"start": 20, "end": 20, "title": "Return the result"}]}, "23": {"doc": "", "sections": [{"start": 24, "end": 25, "title": "Set product, cart"}, {"start": 28, "end": 33, "title": "Merge with an existing line, or add a new one"}, {"start": 35, "end": 35, "title": "Return the result"}]}, "38": {"doc": "", "sections": [{"start": 39, "end": 40, "title": "Check not cart.items"}, {"start": 43, "end": 45, "title": "Add up every line"}, {"start": 47, "end": 50, "title": "Finish and return"}]}}, "stmt": {"1": 1, "3": 3, "4": 4, "8": 8, "9": 9, "10": 10, "13": 13, "16": 16, "18": 18, "19": 19, "20": 20, "23": 23, "24": 24, "25": 25, "28": 28, "29": 29, "30": 30, "31": 31, "33": 33, "35": 35, "38": 38, "39": 39, "40": 40, "43": 43, "44": 44, "45": 45, "47": 47, "48": 48, "49": 49, "50": 50}}, "services/catalog.py": {"source": "PRODUCTS = [\n    {\"name\": \"tea\", \"price\": 120},\n    {\"name\": \"coffee\", \"price\": 250},\n    {\"name\": \"mug\", \"price\": 399},\n]\n\n\ndef find_product(name):\n    \"\"\"Look a product up by name.\"\"\"\n    for product in PRODUCTS:\n        if product[\"name\"] == name:\n            return product\n    raise KeyError(name)\n", "notes": {"1": {"kind": "assign", "text": "Stores `[{'name': 'tea', 'price': 120}, {'name': 'coffe\u2026` in `PRODUCTS`"}, "8": {"kind": "def", "text": "Defines the function `find_product` (it does not run yet)"}, "10": {"kind": "for", "text": "Takes the next item from `PRODUCTS` as `product`", "body": [11, 12]}, "11": {"kind": "if", "text": "Checks whether `product['name'] == name`", "body": [12, 12]}, "12": {"kind": "return", "text": "Prepares the result `product`"}, "13": {"kind": "raise", "text": "Raises an error: `KeyError(name)`"}}, "functions": {"module": {"doc": "", "sections": [{"start": 1, "end": 5, "title": "Set PRODUCTS"}, {"start": 8, "end": 13, "title": "Define find_product"}]}, "8": {"doc": "Look a product up by name.", "sections": [{"start": 10, "end": 12, "title": "Loop over PRODUCTS"}, {"start": 13, "end": 13, "title": "Raise KeyError(name)"}]}}, "stmt": {"1": 1, "2": 1, "3": 1, "4": 1, "5": 1, "8": 8, "10": 10, "11": 11, "12": 12, "13": 13}}, "services/pricing.py": {"source": "COUPONS = {\"SAVE10\": 10, \"HALF\": 50}\n\n\ndef line_total(item):\n    return item[\"price\"] * item[\"qty\"]\n\n\ndef apply_coupon(total, coupon):\n    \"\"\"Take a percentage off when the coupon is known.\"\"\"\n    percent = COUPONS.get(coupon, 0)\n    discount = total * percent // 100\n    return total - discount\n", "notes": {"1": {"kind": "assign", "text": "Stores `{'SAVE10': 10, 'HALF': 50}` in `COUPONS`"}, "4": {"kind": "def", "text": "Defines the function `line_total` (it does not run yet)"}, "5": {"kind": "return", "text": "Prepares the result `item['price'] * item['qty']`"}, "8": {"kind": "def", "text": "Defines the function `apply_coupon` (it does not run yet)"}, "10": {"kind": "assign", "text": "Calls `COUPONS.get(coupon, 0)` and stores it in `percent`"}, "11": {"kind": "assign", "text": "Works out `total * percent // 100` and stores it in `discount`"}, "12": {"kind": "return", "text": "Prepares the result `total - discount`"}}, "functions": {"module": {"doc": "", "sections": [{"start": 1, "end": 1, "title": "Set COUPONS"}, {"start": 4, "end": 5, "title": "Define line_total"}, {"start": 8, "end": 12, "title": "Define apply_coupon"}]}, "4": {"doc": "", "sections": [{"start": 5, "end": 5, "title": "Return the result"}]}, "8": {"doc": "Take a percentage off when the coupon is known.", "sections": [{"start": 10, "end": 12, "title": "Finish and return"}]}}, "stmt": {"1": 1, "4": 4, "5": 5, "8": 8, "10": 10, "11": 11, "12": 12}}}}</script>
+<script>
+"use strict";
+// Everything from the traced program is put on screen with textContent, never as HTML.
+
+const DATA = window.PYFLOWLENS_DATA || null;
+const S = {
+  session: null, traceId: null, trace: null, files: {}, unit: "line",
+  chunks: [], pos: 0, timer: null, colors: new Map(), seen: new Set(),
+};
+const $ = (id) => document.getElementById(id);
+
+function el(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs || {})) {
+    if (key === "class") node.className = value;
+    else if (key.startsWith("on")) node[key] = value;
+    else if (value !== false && value != null) node.setAttribute(key, value);
+  }
+  node.append(...children.filter((c) => c != null));
+  return node;
+}
+
+function svg(tag, attrs, text) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [key, value] of Object.entries(attrs || {})) node.setAttribute(key, value);
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+// "Adds `x` to `y`" -> text nodes and <code> nodes
+function rich(text) {
+  return String(text).split("`").map((part, i) => (i % 2 ? el("code", null, part) : document.createTextNode(part)));
+}
+const P = (cls, text) => el("p", { class: cls }, ...rich(text));
+const LI = (text) => el("li", null, ...rich(text));
+
+function color(file) {
+  if (!S.colors.has(file)) S.colors.set(file, S.colors.size % 8);
+  return `var(--f${S.colors.get(file)})`;
+}
+
+async function get(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(url + " " + response.status);
+  return response.json();
+}
+
+// ---- loading -------------------------------------------------------------
+
+async function refresh() {
+  const session = DATA ? DATA.session : await get("/api/session");
+  if (S.session && S.session.run !== session.run) return location.reload();
+  S.session = session;
+  $("project").textContent = session.project;
+  const traces = session.traces;
+  $("empty").hidden = traces.length > 0;
+
+  let wanted = traces.find((t) => t.id === S.traceId);
+  const requests = traces.filter((t) => t.kind === "request");
+  if (!wanted && traces.length) wanted = requests[0] || traces[0];
+  // Move from the startup recording to the first real request by itself.
+  if (wanted && wanted.kind !== "request" && requests.length && !S.touched) wanted = requests[0];
+
+  if (wanted && (wanted.id !== S.traceId || wanted.steps !== S.trace.stepList.length || wanted.done !== S.trace.done)) {
+    await select(wanted.id, wanted.id === S.traceId);
+  }
+  drawTraceList();
+}
+
+async function select(id, keepPosition) {
+  const trace = DATA ? DATA.traces[id] : await get("/api/trace/" + id);
+  for (const file of new Set(trace.frames.map((f) => f.file))) {
+    if (!S.files[file]) S.files[file] = DATA ? DATA.files[file] : await get("/api/file?path=" + encodeURIComponent(file));
+  }
+  if (!keepPosition) stop();
+  S.traceId = id;
+  S.trace = trace;
+  S.seen.add(id);
+  trace.frames.forEach((f) => color(f.file));
+  const at = keepPosition && S.chunks[S.pos] ? S.chunks[S.pos].start : 0;
+  buildChunks();
+  S.pos = chunkAt(at);
+  $("app").hidden = false;
+  drawTraceList();
+  drawStatic();
+  render();
+}
+
+function drawTraceList() {
+  const signature = JSON.stringify([S.traceId, [...S.seen], S.session.traces.map((t) => [t.id, t.label, t.status, t.done])]);
+  if (signature === S.listDrawn) return;
+  S.listDrawn = signature;
+  $("traces").replaceChildren(...S.session.traces.map((t) => {
+    const failed = t.status >= 400;
+    const fresh = t.kind === "request" && !S.seen.has(t.id) && S.traceId !== null;
+    return el("button", {
+      class: (failed ? "fail " : "") + (fresh ? "fresh" : ""),
+      "aria-pressed": String(t.id === S.traceId),
+      onclick: () => { S.touched = true; select(t.id); },
+    }, t.label, el("span", { class: "status" }, t.status ? String(t.status) : t.done || t.label === "Startup" ? "" : "running"));
+  }));
+}
+
+// ---- sections and chunks ---------------------------------------------------
+
+const frameOf = (step) => S.trace.frames[step.f];
+const fileOf = (frame) => S.files[frame.file];
+const fnInfo = (frame) => fileOf(frame).functions[frame.key] || { sections: [], doc: "" };
+
+function sectionIndex(i) {
+  const step = S.trace.stepList[i];
+  const list = fnInfo(frameOf(step)).sections;
+  if (step.ev === "call") {
+    // Entering belongs with the first thing the function then does.
+    const next = S.trace.stepList.find((s, j) => j > i && s.f === step.f);
+    return next ? list.findIndex((x) => next.line >= x.start && next.line <= x.end) : -1;
+  }
+  return list.findIndex((x) => step.line >= x.start && step.line <= x.end);
+}
+
+function buildChunks() {
+  const steps = S.trace.stepList;
+  S.chunks = [];
+  let last = null;
+  steps.forEach((step, i) => {
+    const key = S.unit === "line" ? i : S.unit === "section" ? step.f + ":" + sectionIndex(i) : step.f;
+    if (key !== last) S.chunks.push({ start: i, end: i, f: step.f });
+    else S.chunks[S.chunks.length - 1].end = i;
+    last = key;
+  });
+}
+
+function chunkAt(i) {
+  const found = S.chunks.findIndex((c) => i >= c.start && i <= c.end);
+  return found < 0 ? 0 : found;
+}
+
+// Variables of one function call, after step `upto`.
+function stateAt(frameId, upto) {
+  const vars = new Map();
+  for (let i = 0; i <= upto; i++) {
+    const step = S.trace.stepList[i];
+    if (step.f !== frameId) continue;
+    for (const [k, v] of Object.entries(step.set || {})) vars.set(k, v);
+    for (const k of step.del || []) vars.delete(k);
+  }
+  return vars;
+}
+
+// ---- words ---------------------------------------------------------------
+
+function preview(s, limit = 48) {
+  if (!s) return "?";
+  let text;
+  if (s.k === "list" || s.k === "tuple" || s.k === "set") {
+    const [a, b] = s.k === "list" ? ["[", "]"] : s.k === "tuple" ? ["(", ")"] : ["{", "}"];
+    text = a + s.i.map((x) => preview(x, 16)).join(", ") + (s.n > s.i.length ? ", …" : "") + b;
+  } else if (s.k === "dict") {
+    text = "{" + s.e.map(([k, v]) => k + ": " + preview(v, 16)).join(", ") + (s.n > s.e.length ? ", …" : "") + "}";
+  } else if (s.k === "obj") {
+    text = s.cls + "(" + s.a.map(([k, v]) => k + "=" + preview(v, 14)).join(", ") + ")";
+  } else if (s.k === "opaque") {
+    text = "a " + s.v + " object";
+  } else text = s.v;
+  return text.length > limit ? text.slice(0, limit - 1) + "…" : text;
+}
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const quoted = (s, limit) => "`" + preview(s, limit).replace(/`/g, "'") + "`";
+const shortName = (frame) => (frame.key === "module" ? frame.name : frame.name + "()");
+
+function changeSentences(before, after) {
+  const out = [];
+  for (const [name, value] of after) {
+    const old = before.get(name);
+    if (old && same(old, value)) continue;
+    const label = "`" + name.replace("global ", "") + "`" + (name.startsWith("global ") ? " (shared)" : "");
+    if (!old) out.push(`${label} is now ${quoted(value)}`);
+    else if (old.n !== undefined && value.n > old.n) out.push(`${label} grew from ${old.n} to ${value.n}: ${quoted(value)}`);
+    else if (old.n !== undefined && value.n < old.n) out.push(`${label} shrank from ${old.n} to ${value.n}: ${quoted(value)}`);
+    else out.push(`${label} changed from ${quoted(old, 30)} to ${quoted(value, 30)}`);
+  }
+  return out;
+}
+
+// Did an if / for / while at step i go into its block?
+function entered(i, note) {
+  const steps = S.trace.stepList;
+  if (!note || !note.body || note.body[0] === steps[i].line) return null;
+  const next = steps.find((s, j) => j > i && s.f === steps[i].f && s.ev === "line");
+  if (!next && !steps.some((s, j) => j > i && s.f === steps[i].f)) return null;
+  return !!next && next.line >= note.body[0] && next.line <= note.body[1];
+}
+
+function sentence(i) {
+  const step = S.trace.stepList[i];
+  const frame = frameOf(step);
+  const note = fileOf(frame).notes[step.line];
+  if (step.ev === "call") {
+    const parent = frame.parent != null ? S.trace.frames[frame.parent] : null;
+    const args = Object.entries(step.set || {}).filter(([k]) => !k.startsWith("global "))
+      .slice(0, 4).map(([k, v]) => `\`${k}\` = ${quoted(v, 30)}`).join(", ");
+    let text = `Enters \`${shortName(frame)}\` in ${frame.file}`;
+    if (parent) text += `, called from line ${frame.at} of ${parent.file}`;
+    else if (S.trace.kind === "request") text = `The request reaches \`${shortName(frame)}\` in ${frame.file}`;
+    return text + (args && frame.key !== "module" ? `, with ${args}.` : ".");
+  }
+  if (step.ev === "return") return frame.key === "module" ? `Finished running ${frame.file}.`
+    : `\`${shortName(frame)}\` returns ${quoted(step.value, 60)}.`;
+  if (step.ev === "back") {
+    const child = S.trace.frames[step.from];
+    if (child.name.endsWith(".__init__") && !child.exc) {
+      return `Back in \`${shortName(frame)}\` with a new \`${child.name.split(".").slice(-2)[0]}\` object.`;
+    }
+    const result = child.ret ? ` It gave back ${quoted(child.ret)}.` : child.exc ? " It ended with an error." : "";
+    return `Back in \`${shortName(frame)}\` after \`${shortName(child)}\`.${result}`;
+  }
+  if (step.ev === "raise") return `\`${shortName(frame)}\` stops with an error: ${step.exc}`;
+  if (step.ev === "suspend") return step.why === "await"
+    ? "Pauses here to wait. Other work can run in the meantime."
+    : `Hands ${quoted(step.value)} to the caller and pauses here.`;
+  if (step.ev === "resume") return "Carries on from where it paused.";
+
+  let text = (note ? note.text : "Runs this line") + ".";
+  const went = entered(i, note);
+  if (went !== null) {
+    if (note.kind === "if") text += went ? " It is true, so the indented block runs." : " It is not true, so the block is skipped.";
+    if (note.kind === "while") text += went ? " Still true, so it goes round again." : " No longer true, so the loop ends.";
+    if (note.kind === "for") {
+      const turn = S.trace.stepList.filter((s, j) => j <= i && s.f === step.f && s.ev === "line" && s.line === step.line).length;
+      text += went ? ` This is turn ${turn}.` : " Nothing is left, so the loop ends.";
+    }
+  }
+  return text;
+}
+
+// ---- drawing data --------------------------------------------------------
+
+function atom(s, old, extra) {
+  const changed = old !== undefined && old !== null && !same(s, old);
+  const muted = ["hidden", "opaque", "more", "cycle"].includes(s.k);
+  const node = el("span", { class: "atom" + (changed ? " changed" : "") + (muted ? " muted" : "") + (extra || "") }, preview(s, 90));
+  return node;
+}
+
+const LINK_NAMES = ["next", "left", "right", "children"];
+const isNode = (s) => s && s.k === "obj" && s.a.some(([k, v]) => LINK_NAMES.includes(k) && (v.k === "obj" || (k === "children" && v.k === "list")));
+
+function drawValue(s, old, depth = 0) {
+  if (isNode(s) && depth === 0) return drawGraph(s);
+  if (s.k === "list" || s.k === "tuple" || s.k === "set") {
+    if (!s.i.length) return atom(s, old);
+    const prev = old && old.i ? old.i : null;
+    const first = s.i[0];
+    const keys = (x) => (x.k === "dict" ? x.e.map((e) => e[0]) : x.k === "obj" ? x.a.map((a) => a[0]) : null);
+    const columns = keys(first);
+    if (columns && columns.length && s.i.every((x) => same(keys(x), columns))) {
+      const values = (x) => (x.k === "dict" ? x.e : x.a).map((pair) => pair[1]);
+      const rows = s.i.map((item, i) => {
+        const before = prev && prev[i] ? values(prev[i]) : null;
+        return el("tr", null, el("th", null, String(i)), ...values(item).map((v, c) =>
+          el("td", { class: prev && (!before || !same(before[c], v)) ? "changed" : "" }, drawValue(v, before && before[c], depth + 1))));
+      });
+      return el("table", { class: "data" }, el("tr", null, el("th", null, first.cls && first.k === "obj" ? first.cls : "#"),
+        ...columns.map((c) => el("th", null, c.replace(/^'|'$/g, "")))), ...rows,
+        s.n > s.i.length ? el("tr", null, el("td", { colspan: String(columns.length + 1) }, `… ${s.n - s.i.length} more`)) : null);
+    }
+    return el("div", { class: "row" }, ...s.i.map((item, i) => el("div", { class: "cell" + (prev && !same(prev[i], item) ? " changed" : "") },
+      el("div", null, drawValue(item, prev && prev[i], depth + 1)),
+      s.k === "set" ? null : el("div", { class: "idx" }, String(i)))),
+      s.n > s.i.length ? el("div", { class: "cell" }, el("div", null, `+${s.n - s.i.length}`)) : null);
+  }
+  if (s.k === "dict" || s.k === "obj") {
+    const pairs = s.k === "dict" ? s.e : s.a;
+    if (!pairs.length) return atom(s, old);
+    const before = new Map(old && (old.e || old.a) ? old.e || old.a : []);
+    const table = el("table", { class: "data" }, ...pairs.map(([k, v]) => el("tr", null, el("th", null, k),
+      el("td", { class: old && (!before.has(k) || !same(before.get(k), v)) ? "changed" : "" }, drawValue(v, before.get(k), depth + 1)))));
+    return s.k === "obj" ? el("div", null, el("div", { class: "boxtitle" }, s.cls), table) : table;
+  }
+  return atom(s, old);
+}
+
+// Linked lists and trees, drawn as boxes joined by arrows.
+let graphs = 0;
+function drawGraph(root) {
+  let column = 0;
+  const nodes = [], links = [];
+  const chain = !root.a.some(([k]) => k === "left" || k === "right" || k === "children");
+  function walk(s, depth) {
+    const label = s.a.filter(([k, v]) => !LINK_NAMES.includes(k) && k !== "prev" && ["num", "str", "bool", "enum", "value"].includes(v.k))
+      .map(([, v]) => v.v).join(" ").slice(0, 14) || s.cls;
+    const node = { label, depth, x: 0 };
+    nodes.push(node);
+    const children = [];
+    const sides = s.a.filter(([k, v]) => (k === "left" || k === "right") && v.k === "obj").length;
+    for (const [k, v] of s.a) {
+      if (!LINK_NAMES.includes(k)) continue;
+      const list = v.k === "list" ? v.i : [v];
+      for (const child of list) {
+        if (child.k === "obj") children.push(walk(child, depth + 1));
+        else if (child.k === "none" && sides === 1 && (k === "left" || k === "right")) children.push({ ghost: true, x: column++ });
+      }
+    }
+    node.x = children.length && !chain ? children.reduce((a, c) => a + c.x, 0) / children.length : column++;
+    children.filter((c) => !c.ghost).forEach((c) => links.push([node, c]));
+    return node;
+  }
+  walk(root, 0);
+  if (chain) nodes.forEach((n) => { n.x = n.depth; n.depth = 0; });
+  const boxW = Math.max(30, Math.max(...nodes.map((n) => n.label.length)) * 7 + 14);
+  const W = boxW + (chain ? 26 : 10), H = 46;
+  const width = (Math.max(...nodes.map((n) => n.x)) + 1) * W;
+  const height = (Math.max(...nodes.map((n) => n.depth)) + 1) * H;
+  const picture = svg("svg", { class: "graph", width, height, viewBox: `0 0 ${width} ${height}`,
+    style: `max-width:100%;height:auto;min-width:${Math.min(width, width * 0.7)}px` });
+  const centre = (n) => [n.x * W + W / 2, n.depth * H + H / 2];
+  const arrow = "tip" + ++graphs;
+  const tip = svg("marker", { id: arrow, viewBox: "0 0 8 8", refX: 7, refY: 4, markerWidth: 7, markerHeight: 7, orient: "auto" });
+  tip.append(svg("path", { d: "M0 0L8 4L0 8z", fill: "var(--soft)" }));
+  picture.append(tip);
+  for (const [a, b] of links) {
+    const [x1, y1] = centre(a), [x2, y2] = centre(b);
+    picture.append(svg("line", { x1: chain ? x1 + boxW / 2 : x1, y1: chain ? y1 : y1 + 12,
+      x2: chain ? x2 - boxW / 2 : x2, y2: chain ? y2 : y2 - 12,
+      stroke: "var(--soft)", "stroke-width": 1.5, "marker-end": `url(#${arrow})` }));
+  }
+  for (const n of nodes) {
+    const [x, y] = centre(n);
+    picture.append(svg("rect", { x: x - boxW / 2, y: y - 12, width: boxW, height: 24, rx: 4, fill: "var(--panel)", stroke: "var(--ink)" }));
+    picture.append(svg("text", { x, y: y + 4, "text-anchor": "middle" }, n.label));
+  }
+  return picture;
+}
+
+// ---- panels --------------------------------------------------------------
+
+function drawStatic() {
+  const t = S.trace;
+  const ran = new Set(t.frames.map((f) => f.file));
+  const all = [...new Set([...ran, ...S.session.projectFiles])];
+  $("files").replaceChildren(...all.map((file) => el("li", {
+    class: ran.has(file) ? "ran" : "", style: ran.has(file) ? `--c:${color(file)}` : "",
+    title: ran.has(file) ? "Ran in this recording" : "Did not run in this recording",
+  }, file)));
+
+  $("calls").replaceChildren(...t.frames.slice(0, 800).map((frame) => {
+    const index = t.stepList.findIndex((s) => s.f === frame.id);
+    const result = frame.exc ? " ✕ error" : frame.ret && frame.ret.k !== "none" ? " → " + preview(frame.ret, 22) : "";
+    return el("li", { style: `padding-left:${Math.min(frame.depth, 8) * 12}px` },
+      el("button", { "data-frame": frame.id, style: `--c:${color(frame.file)}`, title: `${frame.file} line ${frame.line}`,
+        onclick: () => jump(index) }, shortName(frame), el("span", { class: "ret" }, result)));
+  }));
+  const notice = $("notice");
+  notice.hidden = !t.truncated;
+  notice.textContent = "Recording stopped at the step limit. Restart with a larger --max-steps to see the rest.";
+  drawRoute();
+}
+
+const route = { step: 20, x: (i) => 16 + (i + 0.5) * route.step, y: null };
+
+function drawRoute() {
+  const t = S.trace, steps = t.stepList;
+  const request = t.kind === "request";
+  const rows = (request ? ["browser"] : []).concat([...new Set(t.frames.map((f) => f.file))]);
+  $("route-labels").replaceChildren(...rows.map((file) => el("div", {
+    style: `color:${file === "browser" ? "var(--soft)" : color(file)}`, title: file,
+  }, "\u200e" + (file === "browser" ? "your frontend" : file))));
+
+  const room = $("route-scroll").clientWidth || 800;
+  route.step = Math.max(11, Math.min(56, (room - 60) / Math.max(steps.length, 1)));
+  route.y = (file) => rows.indexOf(file) * 30 + 15;
+  const width = 40 + steps.length * route.step, height = rows.length * 30;
+  const picture = $("route");
+  picture.setAttribute("width", width);
+  picture.setAttribute("height", height);
+  picture.replaceChildren();
+  picture.append(svg("rect", { id: "band", y: 0, height, fill: "var(--mark)", opacity: 0.28 }));
+  rows.forEach((file) => picture.append(svg("line", { x1: 0, x2: width, y1: route.y(file), y2: route.y(file), stroke: "var(--rule)" })));
+
+  const points = steps.map((s, i) => [route.x(i), route.y(frameOf(s).file), color(frameOf(s).file)]);
+  if (request && points.length) {
+    points.unshift([4, route.y("browser"), points[0][2]]);
+    if (t.done) points.push([width - 6, route.y("browser"), points[points.length - 1][2]]);
+  }
+  for (let i = 1; i < points.length; i++) {
+    const [x1, y1] = points[i - 1], [x2, y2, c] = points[i];
+    const mid = (x1 + x2) / 2;
+    picture.append(svg("path", { d: `M${x1} ${y1} C${mid} ${y1} ${mid} ${y2} ${x2} ${y2}`, fill: "none", stroke: c, "stroke-width": 4, "stroke-linecap": "round" }));
+  }
+  const labelEnd = {};
+  steps.forEach((s, i) => {
+    if (s.ev !== "call") return;
+    const frame = frameOf(s), x = route.x(i), y = route.y(frame.file);
+    picture.append(svg("circle", { cx: x, cy: y, r: 4.5, fill: "var(--panel)", stroke: color(frame.file), "stroke-width": 2.5 }));
+    if (x > (labelEnd[frame.file] || 0)) {
+      const text = shortName(frame);
+      picture.append(svg("text", { x: x - 4, y: y - 7, fill: color(frame.file) }, text));
+      labelEnd[frame.file] = x + text.length * 6.8 + 6;
+    }
+  });
+  picture.append(svg("circle", { id: "marker", r: 7.5, fill: "var(--mark)", stroke: "var(--ink)", "stroke-width": 2 }));
+}
+
+// Just enough Python colouring to make the code easy to scan.
+const TOKENS = /(#.*$)|([rbfRBF]{0,2}(?:"""|''')|[rbfRBF]{0,2}"(?:\\.|[^"\\])*"|[rbfRBF]{0,2}'(?:\\.|[^'\\])*')|\b(False|None|True|and|as|assert|async|await|break|class|continue|def|del|elif|else|except|finally|for|from|global|if|import|in|is|lambda|nonlocal|not|or|pass|raise|return|try|while|with|yield|match|case)\b|\b(\d[\d_.]*)\b/g;
+
+function highlight(line, state) {
+  const out = [];
+  let rest = line;
+  if (state.quote) {
+    const end = rest.indexOf(state.quote);
+    if (end < 0) return [el("span", { class: "st" }, rest)];
+    out.push(el("span", { class: "st" }, rest.slice(0, end + 3)));
+    rest = rest.slice(end + 3);
+    state.quote = null;
+  }
+  let last = 0;
+  TOKENS.lastIndex = 0;
+  let m;
+  while ((m = TOKENS.exec(rest))) {
+    out.push(rest.slice(last, m.index));
+    const triple = m[2] && /("""|''')$/.exec(m[2]);
+    if (triple) {
+      const close = rest.indexOf(triple[1], TOKENS.lastIndex);
+      const end = close < 0 ? rest.length : close + 3;
+      out.push(el("span", { class: "st" }, rest.slice(m.index, end)));
+      if (close < 0) state.quote = triple[1];
+      TOKENS.lastIndex = last = end;
+      continue;
+    }
+    out.push(el("span", { class: m[1] ? "cm" : m[2] ? "st" : m[3] ? "kw" : "nu" }, m[0]));
+    last = TOKENS.lastIndex;
+  }
+  out.push(rest.slice(last));
+  return out;
+}
+
+function drawCode(frame, step, chunk, changes) {
+  const info = fileOf(frame);
+  const counts = new Map();
+  S.trace.stepList.forEach((s) => {
+    if (frameOf(s).file === frame.file && (s.ev === "line" || s.ev === "call")) counts.set(s.line, (counts.get(s.line) || 0) + 1);
+  });
+  const section = fnInfo(frame).sections[sectionIndex(chunk.end)];
+  const state = { quote: null };
+  const rows = info.source.replace(/\n$/, "").split("\n").map((text, i) => {
+    const n = i + 1;
+    const start = info.stmt[n];
+    let cls = "ln";
+    if (start !== undefined && !counts.has(start)) cls += " skipped";
+    if (section && S.unit !== "function" && n >= section.start && n <= section.end) cls += " insection";
+    if (step.ev !== "call" && n === step.line || step.ev === "call" && n === step.line && frame.key !== "module") cls += " now";
+    const times = start === n && counts.get(n) > 1 ? "×" + counts.get(n) : "";
+    return el("div", { class: cls, style: `--c:${color(frame.file)}` },
+      el("span", { class: "no" }, String(n)), el("span", { class: "times", title: times ? "Times this line ran" : null }, times),
+      el("span", { class: "src" }, ...highlight(text, state)),
+      cls.includes(" now") && changes.length ? el("span", { class: "live" }, changes.join(",  ")) : null);
+  });
+  $("codefile").textContent = frame.file;
+  $("codefile").style.color = color(frame.file);
+  const box = $("code");
+  box.replaceChildren(...rows);
+  const now = box.querySelector(".now");
+  if (now) box.scrollTop = now.offsetTop - box.clientHeight / 3;
+}
+
+function drawSections(frame, chunk) {
+  const list = fnInfo(frame).sections;
+  const current = sectionIndex(chunk.end);
+  $("sections").replaceChildren(...list.map((section, i) => {
+    const index = S.trace.stepList.findIndex((s) => s.f === frame.id && s.ev !== "call" && s.line >= section.start && s.line <= section.end);
+    return el("li", null, el("button", {
+      "aria-current": String(i === current), disabled: index < 0,
+      title: index < 0 ? "Did not run in this call" : `Lines ${section.start} to ${section.end}`,
+      onclick: () => jump(index),
+    }, `${i + 1}. ${section.title}`));
+  }));
+  const active = $("sections").querySelector('[aria-current="true"]');
+  if (active) $("sections").scrollLeft = active.offsetLeft - $("sections").clientWidth / 3;
+}
+
+function drawStory(frame, chunk, before, after) {
+  const steps = S.trace.stepList, step = steps[chunk.end];
+  const parts = [el("div", { class: "where", style: `--c:${color(frame.file)}` }, `${frame.file}, line ${step.line}, in ${shortName(frame)}`)];
+  const info = fnInfo(frame);
+  if (S.unit === "line") {
+    parts.push(P("lead", sentence(chunk.end)));
+    if (step.ev === "call" && info.doc) parts.push(P("doc", info.doc));
+  } else {
+    const section = info.sections[sectionIndex(chunk.end)];
+    parts.push(P("lead", S.unit === "section" && section ? section.title
+      : `${chunk.start === steps.findIndex((s) => s.f === frame.id) ? "Inside" : "Back inside"} \`${shortName(frame)}\``));
+    if (info.doc && S.unit === "function") parts.push(P("doc", info.doc));
+    const all = Array.from({ length: chunk.end - chunk.start + 1 }, (_, i) => chunk.start + i);
+    const shown = all.length > 16
+      ? [...all.slice(0, 10).map(sentence), `… ${all.length - 14} more steps (switch to Line to see each one) …`, ...all.slice(-4).map(sentence)]
+      : all.map(sentence);
+    parts.push(el("ol", null, ...shown.map(LI)));
+  }
+  const errors = steps.slice(chunk.start, chunk.end + 1).filter((s) => s.exc && s.ev === "line");
+  if (errors.length) parts.push(P("lead error", "This line raised " + errors[errors.length - 1].exc));
+  const changes = step.ev === "call" ? [] : changeSentences(before, after);
+  if (changes.length) parts.push(el("ul", { class: "changes" }, ...changes.map(LI)));
+  $("story").replaceChildren(...parts);
+  $("story").scrollTop = 0;
+}
+
+function drawVars(before, after, entering) {
+  const block = ([name, value]) => {
+    const old = before.get(name);
+    const isNew = !old && !entering;
+    const changed = old && !same(old, value);
+    return el("div", { class: "var" },
+      el("div", { class: "name" }, name.replace("global ", ""),
+        isNew ? el("span", { class: "tag" }, "new") : changed ? el("span", { class: "tag" }, "changed") : null),
+      el("div", { class: "val" }, drawValue(value, old), changed && !value.i && !value.e && !value.a ? el("span", { class: "was" }, preview(old, 30)) : null));
+  };
+  const local = [...after].filter(([k]) => !k.startsWith("global "));
+  const shared = [...after].filter(([k]) => k.startsWith("global "));
+  $("vars").replaceChildren(...local.map(block),
+    shared.length ? el("h3", null, "Shared by the whole program") : "", ...shared.map(block));
+  if (!after.size) $("vars").append(el("p", { class: "hint" }, "This function has no variables yet."));
+}
+
+function render() {
+  const chunk = S.chunks[S.pos];
+  if (!chunk) return;
+  const step = S.trace.stepList[chunk.end];
+  const frame = frameOf(step);
+  const before = stateAt(frame.id, chunk.start - 1);
+  const after = stateAt(frame.id, chunk.end);
+  const entering = S.trace.stepList[chunk.start].ev === "call";
+
+  const inline = [];
+  if (step.ev !== "call") {
+    for (const [name, value] of after) {
+      if (!same(before.get(name), value)) inline.push(`${name.replace("global ", "")} = ${preview(value, 34)}`);
+    }
+  }
+  drawStory(frame, chunk, before, after);
+  drawSections(frame, chunk);
+  drawCode(frame, step, chunk, inline.slice(0, 3));
+  drawVars(before, after, entering);
+
+  const slider = $("slider");
+  slider.max = S.chunks.length - 1;
+  slider.value = S.pos;
+  $("counter").textContent = `${S.pos + 1} of ${S.chunks.length}`;
+  for (const button of document.querySelectorAll("[data-unit]")) button.setAttribute("aria-pressed", String(button.dataset.unit === S.unit));
+
+  const stack = new Set();
+  for (let f = frame; f; f = f.parent != null ? S.trace.frames[f.parent] : null) stack.add(f.id);
+  for (const button of $("calls").querySelectorAll("button")) {
+    const id = Number(button.dataset.frame);
+    button.classList.toggle("stack", stack.has(id));
+    button.classList.toggle("now", id === frame.id);
+    if (id === frame.id) $("calls").scrollTop = button.offsetTop - $("calls").offsetTop - $("calls").clientHeight / 2;
+  }
+
+  const band = document.getElementById("band"), marker = document.getElementById("marker");
+  band.setAttribute("x", route.x(chunk.start) - route.step / 2);
+  band.setAttribute("width", route.step * (chunk.end - chunk.start + 1));
+  marker.setAttribute("cx", route.x(chunk.end));
+  marker.setAttribute("cy", route.y(frame.file));
+  const scroll = $("route-scroll"), x = route.x(chunk.end);
+  if (x < scroll.scrollLeft + 40 || x > scroll.scrollLeft + scroll.clientWidth - 40) scroll.scrollLeft = x - scroll.clientWidth / 2;
+}
+
+// ---- moving around -------------------------------------------------------
+
+function go(pos) {
+  S.touched = true;
+  S.pos = Math.max(0, Math.min(S.chunks.length - 1, pos));
+  render();
+}
+const jump = (stepIndex) => { if (stepIndex >= 0) go(chunkAt(stepIndex)); };
+
+function skipOver() {
+  // Next position that is in this function call or one of its callers.
+  const here = S.trace.frames[S.chunks[S.pos].f];
+  let next = S.pos + 1;
+  while (next < S.chunks.length - 1 && S.trace.frames[S.chunks[next].f].depth > here.depth) next++;
+  go(next);
+}
+
+function stop() {
+  clearInterval(S.timer);
+  S.timer = null;
+  $("play").textContent = "Play";
+}
+
+function play() {
+  if (S.timer) return stop();
+  if (S.pos >= S.chunks.length - 1) go(0);
+  $("play").textContent = "Pause";
+  S.timer = setInterval(() => (S.pos >= S.chunks.length - 1 ? stop() : go(S.pos + 1)), Number($("speed").value));
+}
+
+$("first").onclick = () => go(0);
+$("back").onclick = () => go(S.pos - 1);
+$("next").onclick = () => go(S.pos + 1);
+$("over").onclick = skipOver;
+$("play").onclick = play;
+$("speed").onchange = () => { if (S.timer) { stop(); play(); } };
+$("slider").oninput = (e) => go(Number(e.target.value));
+for (const button of document.querySelectorAll("[data-unit]")) {
+  button.onclick = () => {
+    const at = S.chunks[S.pos].start;
+    S.unit = button.dataset.unit;
+    buildChunks();
+    go(chunkAt(at));
+  };
+}
+$("route").onclick = (e) => {
+  const x = e.clientX - $("route").getBoundingClientRect().left;
+  jump(Math.max(0, Math.min(S.trace.stepList.length - 1, Math.round((x - 16) / route.step - 0.5))));
+};
+document.addEventListener("keydown", (e) => {
+  if (!S.trace || e.target.closest("select, input") || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === " " && e.target.closest("button")) return;
+  const actions = { ArrowRight: () => go(S.pos + 1), ArrowLeft: () => go(S.pos - 1), Home: () => go(0),
+    End: () => go(S.chunks.length - 1), " ": play, o: skipOver };
+  if (actions[e.key]) { e.preventDefault(); actions[e.key](); }
+});
+window.addEventListener("resize", () => { if (S.trace) { drawRoute(); render(); } });
+
+async function loop() {
+  try { await refresh(); } catch (error) { console.warn(error); }
+  if (!DATA) setTimeout(loop, 1200);
+}
+loop();
+
+</script>
+</body>
+</html>
