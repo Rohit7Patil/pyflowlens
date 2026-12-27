@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import runpy
+import socket
 import subprocess
 import sys
 import textwrap
@@ -13,6 +14,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+from pyflowlens import server                     # noqa: E402
 from pyflowlens.analyze import analyze            # noqa: E402
 from pyflowlens.serialize import snapshot         # noqa: E402
 from pyflowlens.tracer import Tracer              # noqa: E402
@@ -271,8 +273,9 @@ def fetch(url):
         return response.read()
 
 
-def wait_for(url):
-    for _ in range(100):
+def wait_for(url, seconds=90):
+    end = time.time() + seconds
+    while time.time() < end:
         try:
             return fetch(url)
         except OSError:
@@ -316,7 +319,8 @@ def test_real_server_records_each_request(tmp_path, framework):
             urllib.request.urlopen(urllib.request.Request(base + "session", headers={"Host": "evil.example"}), timeout=5)
     finally:
         process.terminate()
-        output = process.communicate(timeout=10)[0].decode()
+        output = process.communicate(timeout=10)[0].decode(errors="replace")
+        print(output)               # pytest shows this only when the test fails
         assert "recording problem" not in output, output
 
 
@@ -354,7 +358,7 @@ def test_usual_server_commands_keep_requests_visible(tmp_path, framework, comman
         assert "GET /hi" in [t["label"] for t in session["traces"]]
     finally:
         process.terminate()
-        process.communicate(timeout=10)
+        print(process.communicate(timeout=10)[0].decode(errors="replace"))
 
 
 @pytest.mark.parametrize("value", [
@@ -385,3 +389,18 @@ def test_help_version_and_python_prefix(tmp_path):
     result = run("run", "--no-serve", "python", "main.py")
     assert result.stdout.strip() == "ran" and result.returncode == 0, result.stderr
     assert "needs a number" in run("run", "--port", "abc", "main.py").stderr
+
+
+def test_viewer_starts_without_looking_up_a_host_name(tmp_path, monkeypatch):
+    def lookup(*args):
+        raise AssertionError("host name lookup: slow on some computers")
+
+    monkeypatch.setattr(socket, "getfqdn", lookup)
+    first, url = server.start(Tracer(str(tmp_path)), 8990)
+    second, other = server.start(Tracer(str(tmp_path)), 8990)
+    try:
+        assert url != other         # the second viewer moves to a free port
+    finally:
+        for running in (first, second):
+            running.shutdown()
+            running.server_close()

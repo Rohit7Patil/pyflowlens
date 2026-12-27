@@ -1,6 +1,7 @@
 """The viewer: a tiny web server on this computer only, plus HTML export."""
 import json
 import os
+import socketserver
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -97,16 +98,27 @@ def make_handler(tracer):
     return Handler
 
 
+class ViewerServer(ThreadingHTTPServer):
+    daemon_threads = True
+    # On Windows, "reuse" would let two viewers share one port without any error.
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        # HTTPServer looks up the machine's host name here, which can take many
+        # seconds on some computers (macOS especially). We never use the name.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def start(tracer, port):
     for candidate in [port] + list(range(port + 1, port + 20)):
         try:
-            server = ThreadingHTTPServer(("127.0.0.1", candidate), make_handler(tracer))
+            server = ViewerServer(("127.0.0.1", candidate), make_handler(tracer))
             break
         except OSError:
             continue
     else:
         raise SystemExit(f"pyflowlens: no free port near {port}")
-    server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_address[1]}"
 
