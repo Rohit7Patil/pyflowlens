@@ -18,7 +18,7 @@ anywhere and has no dependencies.
 
 Needs Python 3.11 or newer. With your project's virtual environment active:
 
-    pip install git+https://github.com/Rohit7Patil/pyflowlens
+    pip install pyflowlens
 
 ## Run
 
