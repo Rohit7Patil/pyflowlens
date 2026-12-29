@@ -14,15 +14,20 @@ TYPES = {"index.html": "text/html", "app.js": "text/javascript", "style.css": "t
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 
 
+SOURCES = (".py", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".java", ".c", ".h", ".cpp", ".cc",
+           ".cxx", ".hpp", ".rs", ".go", ".rb")
+NOT_SOURCE = SKIP_DIRS | {"target", "build", "dist", "vendor", "coverage"}
+
+
 def project_files(root, limit=2000, max_folders=5000):
     out = []
     for seen, (folder, dirs, files) in enumerate(os.walk(root)):
         if seen >= max_folders:
             break
-        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")
+        dirs[:] = sorted(d for d in dirs if d not in NOT_SOURCE and not d.startswith(".")
                          and not os.path.exists(os.path.join(folder, d, "pyvenv.cfg")))
         for name in sorted(files):
-            if name.endswith(".py"):
+            if name.endswith(SOURCES):
                 out.append(os.path.relpath(os.path.join(folder, name), root).replace(os.sep, "/"))
                 if len(out) >= limit:
                     return out

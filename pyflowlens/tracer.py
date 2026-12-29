@@ -137,7 +137,11 @@ class Tracer:
                     source = fh.read()
             except (OSError, SyntaxError, UnicodeError):
                 source = ""
-            info = {"source": source, **analyze(source)}
+            if rel.endswith(".py"):
+                info = {"source": source, **analyze(source)}
+            else:
+                from .languages import outline     # imported late: it imports this module
+                info = {"source": source, **outline.analyze(source, rel.rsplit(".", 1)[-1])}
             self.files[rel] = info
         return info
 

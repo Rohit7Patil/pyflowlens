@@ -94,7 +94,7 @@ aside { padding: 14px 16px; min-width: 0; }
 .ln.now { background: var(--mark-soft); border-left-color: var(--mark); }
 .ln .no { flex: 0 0 46px; text-align: right; padding-right: 12px; color: var(--soft); user-select: none; }
 .ln .times { flex: 0 0 38px; font-size: 11px; color: var(--soft); }
-.ln .src { white-space: pre; padding-right: 20px; }
+.ln .src { white-space: pre; tab-size: 4; padding-right: 20px; }
 .ln.skipped .src { opacity: 0.4; }
 .ln .live { white-space: nowrap; margin-left: 8px; padding: 0 8px; background: var(--changed); color: var(--changed-ink); font-size: 12px; }
 .kw { color: var(--f3); } .st { color: var(--f2); } .cm { color: var(--soft); font-style: italic; } .nu { color: var(--f4); }

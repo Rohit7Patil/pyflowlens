@@ -1,0 +1,125 @@
+"""Recording programs that are not Python.
+
+`detect` works out the language from the command, `run` records it.
+"""
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+
+from .events import Assembler, Tail
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+NODE_TOOLS = {"node", "nodejs", "npm", "npx", "yarn", "pnpm", "nodemon"}
+RUBY_TOOLS = {"ruby", "bundle", "rails", "rake", "rackup"}
+NODE_FILES = (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts")
+NATIVE_FILES = (".c", ".cpp", ".cc", ".cxx", ".rs", ".go")
+
+
+def detect(command):
+    """Return (language, command to run)."""
+    first = command[0]
+    tool = os.path.basename(first).lower()
+    tool = tool[:-4] if tool.endswith((".exe", ".cmd")) else tool
+    if tool in ("python", "python3", "py"):
+        return "python", command
+    if tool in NODE_TOOLS:
+        return "node", command
+    if tool in RUBY_TOOLS:
+        return "ruby", command
+    if tool == "java":
+        return "java", command[1:]
+    if tool in ("go", "cargo") and command[1:2] == ["run"]:
+        return "native", command
+    if os.path.isfile(first):
+        lower = first.lower()
+        if lower.endswith(NODE_FILES):
+            return "node", ["node", *command]
+        if lower.endswith(".rb"):
+            return "ruby", ["ruby", *command]
+        if lower.endswith(".java"):
+            return "java", command
+        if lower.endswith(NATIVE_FILES):
+            return "native", command
+        with open(first, "rb") as handle:
+            magic = handle.read(4)
+        if magic in (b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"):
+            return "native", command
+    return "python", command
+
+
+def need(program, why):
+    found = shutil.which(program)
+    if not found:
+        raise SystemExit(f"pyflowlens: {why} needs `{program}`, which is not installed")
+    return found
+
+
+def follow(command, env):
+    """Run a program to the end. Stopping pyflowlens stops the program too."""
+    process = subprocess.Popen(command, env=env)
+    stopped = []
+
+    def stop(number, frame):
+        stopped.append(number)
+        process.terminate()
+
+    previous = signal.signal(signal.SIGTERM, stop)
+    try:
+        try:
+            code = process.wait()
+        except KeyboardInterrupt:       # Ctrl+C reaches the program as well
+            try:
+                code = process.wait(timeout=5)
+            except (subprocess.TimeoutExpired, KeyboardInterrupt):
+                process.kill()
+                code = process.wait()
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    if stopped:
+        raise SystemExit(128 + signal.SIGTERM)
+    return code
+
+
+def recorder_env(tracer, folder):
+    return {**os.environ, "PYFLOWLENS_EVENTS": folder, "PYFLOWLENS_ROOT": tracer.root,
+            "PYFLOWLENS_MAX_STEPS": str(tracer.max_steps)}
+
+
+def run_hooked(tracer, language, command, assembler):
+    """Node and Ruby load the recorder into every process through an env variable."""
+    command = [need(command[0], f"recording {language}") if not os.path.isfile(command[0])
+               else command[0], *command[1:]]
+    with tempfile.TemporaryDirectory(prefix="pyflowlens-") as folder:
+        env = recorder_env(tracer, folder)
+        if language == "node":
+            hook = os.path.join(HERE, "node", "register.cjs").replace("\\", "/")
+            env["NODE_OPTIONS"] = f'{env.get("NODE_OPTIONS", "")} --require "{hook}"'.strip()
+        else:
+            # RUBYOPT is split at spaces, so give the folder separately.
+            env["RUBYLIB"] = os.pathsep.join(filter(None, [os.path.join(HERE, "ruby"),
+                                                           env.get("RUBYLIB")]))
+            env["RUBYOPT"] = f'{env.get("RUBYOPT", "")} -rpyflowlens_recorder'.strip()
+        tail = Tail(folder, assembler)
+        tail.start()
+        try:
+            return follow(command, env)
+        finally:
+            tail.close()
+
+
+def run(tracer, language, command):
+    assembler = Assembler(tracer)
+    if language in ("node", "ruby"):
+        return run_hooked(tracer, language, command, assembler)
+    if language == "java":
+        from . import jvm
+        return jvm.run(tracer, command, assembler)
+    from . import native
+    try:
+        return native.run(tracer, command, assembler)
+    finally:
+        assembler.finish_all()

@@ -1,11 +1,11 @@
 # pyflowlens
 
-Watch your Python project run, one step at a time, across all its files.
+Watch your project run, one step at a time, across all its files. Works with
+Python, JavaScript, TypeScript, Ruby, Java, C, C++, Rust and Go.
 
 Start your program through pyflowlens, use it as usual, then step through what
 happened in your browser: which file and function ran, which variables changed,
-and a plain-English note for each step. Works with scripts, tests, Flask,
-FastAPI and Django.
+and a plain-English note for each step.
 
 **[Try the live demo](https://Rohit7Patil.github.io/pyflowlens/)**, a recorded run of a small sample shop.
 
@@ -16,11 +16,13 @@ anywhere and has no dependencies.
 
 ## Install
 
-Needs Python 3.11 or newer. With your project's virtual environment active:
+pyflowlens itself needs Python 3.11 or newer, whatever language your project is
+in. For a Python project, install it with the project's virtual environment
+active:
 
     pip install pyflowlens
 
-## Run
+## Run a Python project
 
 Go to your project folder and put `pyflowlens run` in front of your usual command:
 
@@ -38,11 +40,37 @@ Then open http://127.0.0.1:8765 (or add `--open` after `run`).
 Options go **before** your command: `--root DIR`, `--port N`, `--max-steps N`,
 `--export report.html`, `--no-serve`, `--open`.
 
+## Run other languages
+
+Put `pyflowlens run` in front of your command, or give it source files.
+
+| Language | Needs | Examples |
+|---|---|---|
+| JavaScript | Node 22 or newer | `pyflowlens run node server.js`, `pyflowlens run npm start` |
+| TypeScript | Node 22.18 or newer | `pyflowlens run server.ts` |
+| Ruby | Ruby 3 | `pyflowlens run app.rb` |
+| Java | JDK 17 or newer | `pyflowlens run Main.java`, `pyflowlens run java -jar app.jar` |
+| C, C++ | gcc or g++, GDB, Linux | `pyflowlens run main.c util.c`, `pyflowlens run ./myprogram` |
+| Rust | rustc or cargo, GDB, Linux | `pyflowlens run main.rs`, `pyflowlens run cargo run` |
+| Go | Go, GDB, Linux | `pyflowlens run main.go`, `pyflowlens run go run .` |
+
+- **Web servers:** Python and Node show each request separately. In the other
+  languages a server appears as one long run.
+- **Your own build:** to record a program you built yourself, build it with
+  debugging information and no optimisation (C and C++: `-g -O0`), and run
+  pyflowlens from the project folder.
+- **TypeScript** must be the kind Node can run directly. Enums and namespaces
+  need a build step first.
+- **Java** built with Maven or Gradle: build it, then run it with `java`. Compile
+  with debugging information (their default) to see variables.
+- **Windows and macOS:** C, C++, Rust and Go are not supported there. On Windows,
+  use WSL. In a Docker container, GDB needs `--cap-add=SYS_PTRACE`.
+
 ### Full-stack projects
 
 Start the backend with pyflowlens and the frontend as you always do. Use your app
-in the browser. Each API call appears at the top of the viewer as its own
-walkthrough.
+in the browser. With a Python or Node backend, each API call appears at the top
+of the viewer as its own walkthrough.
 
 ### Try the example
 
@@ -69,13 +97,19 @@ then click the shop's buttons.
 
 ## Limits
 
-- **Python only.** JavaScript running in the browser is not traced.
+- **Code running in a browser is not traced.** JavaScript and TypeScript are
+  recorded when Node runs them.
+- **Python is the most complete.** For other languages, the notes and sections
+  are read from the shape of the code, so they are simpler, and code laid out
+  unusually may be split oddly. Some values can't be shown, such as most Rust
+  enums and structs returned from a function.
 - **Only your project's files** are recorded. Calls into libraries run normally
   and you see their results.
 - **For development, not production.** Recording slows your code while it runs,
   and auto-reload is switched off. Restart pyflowlens after editing code.
 - **One process.** Work done in child processes (multiprocessing, Celery or
   gunicorn workers) is not recorded.
+- **Compiled languages record slowly,** because GDB pauses at every line.
 - **Long runs are cut off** at 4000 steps per run or request (`--max-steps`).
   Large values are shortened.
 - **Explanations are built from the code's structure**, not written by AI. They
@@ -89,6 +123,8 @@ then click the shop's buttons.
   or their shape (access tokens, private keys, passwords inside database URLs)
   looks secret. **This will not catch everything.** Secrets typed into your
   source code, printed in error messages or placed in URL paths can still show.
+- For languages other than Python, values pass through a private temporary
+  folder before secrets are hidden. It is deleted when pyflowlens stops.
 - An exported report contains your source code and the values seen. Read it
   before you share it.
 
@@ -102,7 +138,8 @@ Please report security problems privately, through the repository's
 
 | File | Does |
 |---|---|
-| `pyflowlens/tracer.py` | Records calls, lines and variable changes |
+| `pyflowlens/tracer.py` | Records Python calls, lines and variable changes |
+| `pyflowlens/languages/` | Recorders for the other languages |
 | `pyflowlens/serialize.py` | Snapshots values without running your code |
 | `pyflowlens/analyze.py` | Splits functions into sections and writes the notes |
 | `pyflowlens/web.py` | Separates web requests |
@@ -112,3 +149,4 @@ Please report security problems privately, through the repository's
 ## License
 
 MIT. See [LICENSE](https://github.com/Rohit7Patil/pyflowlens/blob/main/LICENSE).
+Includes [acorn](https://github.com/acornjs/acorn) (MIT) to read JavaScript.

@@ -7,10 +7,10 @@ import time
 import traceback
 import webbrowser
 
-from . import __version__, server, web
+from . import __version__, languages, server, web
 from .tracer import Tracer
 
-USAGE = """usage: pyflowlens run [options] <script.py | -m module | module> [arguments]
+USAGE = """usage: pyflowlens run [options] <your usual command or source file>
 
 options (put them BEFORE the program):
   --root DIR       project folder to record (default: current folder)
@@ -25,6 +25,10 @@ examples:
   pyflowlens run flask --app app run
   pyflowlens run uvicorn main:app
   pyflowlens run manage.py runserver
+  pyflowlens run node server.js       (also .ts, npm start)
+  pyflowlens run app.rb
+  pyflowlens run Main.java
+  pyflowlens run main.c               (also .cpp, .rs, .go)
 """
 
 
@@ -64,36 +68,26 @@ def parse(argv):
         rest.pop(0)
     if not rest:
         raise SystemExit(USAGE)
+    if not module:
+        language, command = languages.detect(rest)
+        if language != "python":
+            return options, language, False, None, command
     target, args = rest[0], rest[1:]
     if not module and not os.path.isfile(target):
         sys.path.insert(0, os.getcwd())
-        if importlib.util.find_spec(target) is None:
+        try:
+            found = importlib.util.find_spec(target)
+        except (ImportError, ValueError):    # e.g. "main.cpp", read as module main, part cpp
+            found = None
+        if found is None:
             raise SystemExit(f"pyflowlens: no file or module called {target!r}")
         module = True
     if "runserver" in args and "--noreload" not in args:
         args.append("--noreload")
-    return options, module, target, args
+    return options, "python", module, target, args
 
 
-def main(argv=None):
-    options, is_module, target, args = parse(list(sys.argv[1:] if argv is None else argv))
-    tracer = Tracer(options["root"], max_steps=options["max_steps"])
-    if is_module:
-        sys.path.insert(0, os.getcwd())
-    else:
-        sys.path.insert(0, os.path.dirname(os.path.abspath(target)))
-    frameworks = web.install(tracer)
-
-    url = None
-    if options["serve"]:
-        _, url = server.start(tracer, options["port"])
-        print(f"pyflowlens: viewer at {url}", file=sys.stderr)
-        if options["open"]:
-            webbrowser.open(url)
-    if frameworks:
-        print(f"pyflowlens: each request is recorded separately ({', '.join(frameworks)})",
-              file=sys.stderr)
-
+def run_python(tracer, is_module, target, args):
     sys.argv = [target] + args
     exit_code = 0
     tracer.install()
@@ -112,6 +106,37 @@ def main(argv=None):
     finally:
         tracer.uninstall()
         tracer.finish(tracer.main)
+    return exit_code
+
+
+def main(argv=None):
+    options, language, is_module, target, args = parse(list(sys.argv[1:] if argv is None else argv))
+    tracer = Tracer(options["root"], max_steps=options["max_steps"])
+    frameworks = []
+    if language == "python":
+        if is_module:
+            sys.path.insert(0, os.getcwd())
+        else:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(target)))
+        frameworks = web.install(tracer)
+
+    url = None
+    if options["serve"]:
+        _, url = server.start(tracer, options["port"])
+        print(f"pyflowlens: viewer at {url}", file=sys.stderr)
+        if options["open"]:
+            webbrowser.open(url)
+    if frameworks:
+        print(f"pyflowlens: each request is recorded separately ({', '.join(frameworks)})",
+              file=sys.stderr)
+
+    if language == "python":
+        exit_code = run_python(tracer, is_module, target, args)
+    else:
+        try:
+            exit_code = languages.run(tracer, language, args)
+        finally:
+            tracer.finish(tracer.main)
 
     if options["export"]:
         server.export_html(tracer, options["export"])

@@ -69,7 +69,10 @@ async function refresh() {
 async function select(id, keepPosition) {
   const trace = DATA ? DATA.traces[id] : await get("/api/trace/" + id);
   for (const file of new Set(trace.frames.map((f) => f.file))) {
-    if (!S.files[file]) S.files[file] = DATA ? DATA.files[file] : await get("/api/file?path=" + encodeURIComponent(file));
+    const known = S.files[file];
+    // Other languages are outlined as their functions run, so ask again for new ones.
+    const stale = !known || (!DATA && trace.frames.some((f) => f.file === file && !known.functions[f.key]));
+    if (stale) S.files[file] = DATA ? DATA.files[file] : await get("/api/file?path=" + encodeURIComponent(file));
   }
   if (!keepPosition) stop();
   S.traceId = id;
@@ -222,7 +225,7 @@ function sentence(i) {
   let text = (note ? note.text : "Runs this line") + ".";
   const went = entered(i, note);
   if (went !== null) {
-    if (note.kind === "if") text += went ? " It is true, so the indented block runs." : " It is not true, so the block is skipped.";
+    if (note.kind === "if") text += went ? " It is true, so the block runs." : " It is not true, so the block is skipped.";
     if (note.kind === "while") text += went ? " Still true, so it goes round again." : " No longer true, so the loop ends.";
     if (note.kind === "for") {
       const turn = S.trace.stepList.filter((s, j) => j <= i && s.f === step.f && s.ev === "line" && s.line === step.line).length;
@@ -400,35 +403,53 @@ function drawRoute() {
   picture.append(svg("circle", { id: "marker", r: 7.5, fill: "var(--mark)", stroke: "var(--ink)", "stroke-width": 2 }));
 }
 
-// Just enough Python colouring to make the code easy to scan.
-const TOKENS = /(#.*$)|([rbfRBF]{0,2}(?:"""|''')|[rbfRBF]{0,2}"(?:\\.|[^"\\])*"|[rbfRBF]{0,2}'(?:\\.|[^'\\])*')|\b(False|None|True|and|as|assert|async|await|break|class|continue|def|del|elif|else|except|finally|for|from|global|if|import|in|is|lambda|nonlocal|not|or|pass|raise|return|try|while|with|yield|match|case)\b|\b(\d[\d_.]*)\b/g;
+// Just enough colouring to make the code easy to scan.
+const words = (list) => "\\b(" + list.split(" ").join("|") + ")\\b";
+const STRING = `"(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'`;
+const GRAMMARS = {
+  py: { comment: "#.*$", text: `[rbfRBF]{0,2}(?:"""|\'\'\')|[rbfRBF]{0,2}(?:${STRING})`,
+    keys: "False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case" },
+  rb: { comment: "#.*$", text: STRING,
+    keys: "alias and begin break case class def defined do else elsif end ensure false for if in module next nil not or redo rescue retry return self super then true undef unless until when while yield require attr_accessor attr_reader" },
+  c: { comment: "\\/\\/.*$", text: `\\/\\*|\`|${STRING}`,
+    keys: "abstract as async auto await bool break byte case catch char class const continue crate default defer delete do double dyn else enum export extends extern false final finally float fn for from func function go goto if impl implements import in instanceof int interface let long loop match mod mut namespace new nil null override package private protected pub public range return select self short signed sizeof static struct super switch template this throw throws trait true try type typedef typeof undefined union unsafe unsigned use using var virtual void while yield" },
+};
+// In Rust a lone quote starts a lifetime, not a string.
+GRAMMARS.rs = { ...GRAMMARS.c, text: `\\/\\*|"(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])'` };
+for (const grammar of Object.values(GRAMMARS)) {
+  grammar.tokens = new RegExp(`(${grammar.comment})|(${grammar.text})|${words(grammar.keys)}|\\b(\\d[\\d_.]*)\\b`, "g");
+}
+const grammarFor = (file) => {
+  const ext = file.split(".").pop();
+  return GRAMMARS[ext] || GRAMMARS.c;
+};
 
-function highlight(line, state) {
+function highlight(line, state, grammar) {
   const out = [];
   let rest = line;
-  if (state.quote) {
-    const end = rest.indexOf(state.quote);
-    if (end < 0) return [el("span", { class: "st" }, rest)];
-    out.push(el("span", { class: "st" }, rest.slice(0, end + 3)));
-    rest = rest.slice(end + 3);
-    state.quote = null;
+  if (state.close) {          // inside a comment or string that spans lines
+    const end = rest.indexOf(state.close);
+    if (end < 0) return [el("span", { class: state.cls }, rest)];
+    out.push(el("span", { class: state.cls }, rest.slice(0, end + state.close.length)));
+    rest = rest.slice(end + state.close.length);
+    state.close = null;
   }
-  let last = 0;
-  TOKENS.lastIndex = 0;
-  let m;
-  while ((m = TOKENS.exec(rest))) {
+  const pattern = new RegExp(grammar.tokens);
+  let last = 0, m;
+  while ((m = pattern.exec(rest))) {
     out.push(rest.slice(last, m.index));
-    const triple = m[2] && /("""|''')$/.exec(m[2]);
-    if (triple) {
-      const close = rest.indexOf(triple[1], TOKENS.lastIndex);
-      const end = close < 0 ? rest.length : close + 3;
-      out.push(el("span", { class: "st" }, rest.slice(m.index, end)));
-      if (close < 0) state.quote = triple[1];
-      TOKENS.lastIndex = last = end;
+    const opening = m[2] && (/("""|\'\'\')$/.exec(m[2]) || (m[2] === "/*" && [0, "*/"]) || (m[2] === "`" && [0, "`"]));
+    if (opening) {
+      const close = opening[1], cls = close === "*/" ? "cm" : "st";
+      const found = rest.indexOf(close, pattern.lastIndex);
+      const end = found < 0 ? rest.length : found + close.length;
+      out.push(el("span", { class: cls }, rest.slice(m.index, end)));
+      if (found < 0) { state.close = close; state.cls = cls; }
+      pattern.lastIndex = last = end;
       continue;
     }
     out.push(el("span", { class: m[1] ? "cm" : m[2] ? "st" : m[3] ? "kw" : "nu" }, m[0]));
-    last = TOKENS.lastIndex;
+    last = pattern.lastIndex;
   }
   out.push(rest.slice(last));
   return out;
@@ -441,7 +462,8 @@ function drawCode(frame, step, chunk, changes) {
     if (frameOf(s).file === frame.file && (s.ev === "line" || s.ev === "call")) counts.set(s.line, (counts.get(s.line) || 0) + 1);
   });
   const section = fnInfo(frame).sections[sectionIndex(chunk.end)];
-  const state = { quote: null };
+  const state = { close: null };
+  const grammar = grammarFor(frame.file);
   const rows = info.source.replace(/\n$/, "").split("\n").map((text, i) => {
     const n = i + 1;
     const start = info.stmt[n];
@@ -452,7 +474,7 @@ function drawCode(frame, step, chunk, changes) {
     const times = start === n && counts.get(n) > 1 ? "×" + counts.get(n) : "";
     return el("div", { class: cls, style: `--c:${color(frame.file)}` },
       el("span", { class: "no" }, String(n)), el("span", { class: "times", title: times ? "Times this line ran" : null }, times),
-      el("span", { class: "src" }, ...highlight(text, state)),
+      el("span", { class: "src" }, ...highlight(text, state, grammar)),
       cls.includes(" now") && changes.length ? el("span", { class: "live" }, changes.join(",  ")) : null);
   });
   $("codefile").textContent = frame.file;
