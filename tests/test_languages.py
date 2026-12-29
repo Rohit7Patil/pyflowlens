@@ -317,3 +317,21 @@ def test_a_missing_file_gets_a_plain_message(tmp_path, name):
     assert done.returncode == 1
     assert f"no file or module called {name!r}" in done.stderr
     assert "Traceback" not in done.stderr
+
+
+@needs("node")
+def test_javascript_installed_on_another_windows_drive():
+    script = """
+        const path = require("path");
+        const { within } = require(process.argv[1]);
+        const check = (a, b) => within(a, b, path.win32);
+        console.log(JSON.stringify([
+          check("D:\\\\tools\\\\pyflowlens", "C:\\\\work\\\\main.js"),
+          check("C:\\\\work", "C:\\\\work\\\\src\\\\main.js"),
+          check("C:\\\\work", "C:\\\\other\\\\main.js"),
+          check("C:\\\\work", "C:\\\\work\\\\..hidden.js"),
+        ]));
+    """
+    helper = os.path.join(ROOT, "pyflowlens", "languages", "node", "instrument.cjs")
+    done = subprocess.run(["node", "-e", script, helper], capture_output=True, text=True, timeout=60)
+    assert json.loads(done.stdout) == [None, "src\\main.js", None, "..hidden.js"], done.stderr

@@ -10,11 +10,19 @@ const HERE = path.resolve(__dirname, "..", "..");
 const LOOPS = new Set(["ForStatement", "ForInStatement", "ForOfStatement", "WhileStatement", "DoWhileStatement"]);
 const FUNCTIONS = new Set(["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"]);
 
+// The path of `filename` inside `folder`, or null if it is somewhere else.
+// `paths` is path.win32 or path.posix in tests.
+function within(folder, filename, paths = path) {
+  const inside = paths.relative(folder, filename);
+  // On Windows a file on another drive comes back as an absolute path.
+  if (!inside || inside === ".." || inside.startsWith(".." + paths.sep) || paths.isAbsolute(inside)) return null;
+  return inside;
+}
+
 function shouldRecord(filename) {
-  if (!path.isAbsolute(filename)) return false;
-  const inside = path.relative(ROOT, filename);
-  if (!inside || inside.startsWith("..") || path.isAbsolute(inside)) return false;
-  if (!path.relative(HERE, filename).startsWith("..")) return false;
+  if (!path.isAbsolute(filename) || within(HERE, filename) !== null) return false;
+  const inside = within(ROOT, filename);
+  if (inside === null) return false;
   return !inside.split(path.sep).slice(0, -1).some((part) => part === "node_modules" || part.startsWith("."));
 }
 
@@ -289,4 +297,4 @@ function safeInstrument(source, filename, sourceType) {
   }
 }
 
-module.exports = { instrument: safeInstrument, shouldRecord };
+module.exports = { instrument: safeInstrument, shouldRecord, within };
