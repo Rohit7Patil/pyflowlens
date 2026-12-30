@@ -15,7 +15,7 @@ LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 
 
 SOURCES = (".py", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".java", ".c", ".h", ".cpp", ".cc",
-           ".cxx", ".hpp", ".rs", ".go", ".rb")
+           ".cxx", ".hpp", ".rs", ".go", ".rb", ".php")
 NOT_SOURCE = SKIP_DIRS | {"target", "build", "dist", "vendor", "coverage"}
 
 
@@ -24,6 +24,8 @@ def project_files(root, limit=2000, max_folders=5000):
     for seen, (folder, dirs, files) in enumerate(os.walk(root)):
         if seen >= max_folders:
             break
+        if os.path.basename(folder) == "storage" and "framework" in dirs:
+            dirs.remove("framework")        # Laravel's generated PHP
         dirs[:] = sorted(d for d in dirs if d not in NOT_SOURCE and not d.startswith(".")
                          and not os.path.exists(os.path.join(folder, d, "pyvenv.cfg")))
         for name in sorted(files):

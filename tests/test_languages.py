@@ -7,9 +7,12 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import textwrap
+import time
+import urllib.request
 
 import pytest
 
@@ -25,6 +28,25 @@ def needs(*programs, linux=False):
     if linux and not sys.platform.startswith("linux"):
         return pytest.mark.skip(reason="compiled languages are recorded on Linux only")
     return pytest.mark.skipif(bool(missing), reason=f"needs {', '.join(missing)}")
+
+
+def free_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def stop_with_children(process):
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
+    else:
+        process.terminate()     # pyflowlens passes this on to the program it runs
+        try:
+            process.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            pass
+        process.kill()          # the viewer stays up after the program ends
+    process.wait(timeout=15)
 
 
 def record(tmp_path, files, *command, code=0):
@@ -154,6 +176,157 @@ def test_java(tmp_path):
     assert run.seen("sum") == ["0", "3", "8"]
     assert run.seen("password") == ["hidden"]
     assert any("NullPointerException" in error for error in run.errors())
+
+
+@needs("php")
+def test_php(tmp_path):
+    run = record(tmp_path, {
+        "src/Cart.php": """
+            <?php
+            class Cart
+            {
+                private array $items = [];
+
+                public function add(int $price): void
+                {
+                    $this->items[] = $price;
+                }
+
+                public function total(): int
+                {
+                    $sum = 0;
+                    foreach ($this->items as $price) {
+                        $sum += $price;
+                    }
+                    return $sum;
+                }
+            }
+        """,
+        "main.php": """
+            <?php
+            require __DIR__ . '/src/Cart.php';
+
+            function numbers() { yield 1; yield 2; }
+
+            $password = 'hunter2';
+            $cart = new Cart();
+            $cart->add(3);
+            $cart->add(5);
+            $count = 0;
+            foreach (numbers() as $n) {
+                $count += $n;
+            }
+            try {
+                throw new InvalidArgumentException('negative price');
+            } catch (InvalidArgumentException $error) {
+                echo $cart->total(), " ", $count, " ", strlen($password), "\\n";
+            }
+        """}, "main.php")
+    assert run.output == "8 3 7\n"
+    assert run.files == {"main.php", "src/Cart.php"}
+    assert run.returned("Cart::total") == ["8"]
+    assert run.seen("$sum") == ["0", "3", "8"]
+    assert run.seen("$password") == ["hidden"]
+    assert [s["ev"] for s in run.of("numbers")].count("suspend") == 2
+
+
+@needs("php")
+def test_php_runs_the_same_when_recorded(tmp_path):
+    """Recording must not change what a program does, down to the small things."""
+    files = {
+        "main.php": """
+            <?php
+            declare(strict_types=1);
+
+            class Box {
+                public function unbound(): Closure { return function () { return 'free'; }; }
+                public function keywords(): array { return ['list' => 1]; }
+                public function default(): string { return 'named like a keyword'; }
+            }
+            function args(int $a, int $b = 2): array { return get_defined_vars(); }
+            function &shared(array &$list) { return $list[0]; }
+
+            $broken = json_decode('{');
+            $copy = 1;
+            echo json_last_error_msg(), "\\n";
+            preg_match('/(/', '') === false;
+            $copy = 2;
+            echo preg_last_error(), "\\n";
+            var_dump(new Box());
+            echo implode(',', array_keys(args(1))), "\\n";
+            $free = Closure::bind((new Box())->unbound(), null, null);
+            echo $free(), " ", (new Box())->default(), "\\n";
+            $list = [1];
+            $first = &shared($list);
+            $first = 9;
+            echo $list[0], "\\n";
+            switch ($copy) {
+                case 1: echo "one"; break;
+                case 2:
+                    echo "two\\n";
+                    break;
+                default: echo "many";
+            }
+            $i = 0;
+            do $i++; while ($i < 3);
+            if ($i > 2) echo "braceless $i\\n"; else echo "no\\n";
+            for ($j = 0; $j < 2; $j++): echo $j; endfor;
+            echo "\\n", match (true) { $i > 1 => "big", default => "small" }, "\\n";
+            set_exception_handler(function (Throwable $error) {
+                echo "handled ", $error->getMessage(), "\\n";
+            });
+            throw new RuntimeException('once');
+        """,
+    }
+    run = record(tmp_path, files, "main.php")
+    plain = subprocess.run(["php", "main.php"], cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    assert run.output == plain.stdout
+    assert "handled once" in run.output
+
+
+@needs("php")
+def test_php_web_server_records_each_request(tmp_path):
+    (tmp_path / "public").mkdir()
+    (tmp_path / "public" / "index.php").write_text(textwrap.dedent("""\
+        <?php
+        function greet(string $name): string
+        {
+            return "hello $name";
+        }
+        echo greet($_GET['name'] ?? 'there');
+    """), encoding="utf-8")
+    web, viewer = free_port(), free_port()
+    process = subprocess.Popen(
+        [sys.executable, "-m", "pyflowlens", "run", "--port", str(viewer),
+         "php", "-S", f"127.0.0.1:{web}", "-t", "public"],
+        cwd=tmp_path, env={**os.environ, "PYTHONPATH": ROOT},
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def get(url):
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                with opener.open(url, timeout=10) as response:
+                    return response.read().decode()
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.1)
+
+    try:
+        assert get(f"http://127.0.0.1:{web}/?name=Ann") == "hello Ann"
+        assert get(f"http://127.0.0.1:{web}/") == "hello there"
+        deadline = time.monotonic() + 30
+        while True:
+            traces = json.loads(get(f"http://127.0.0.1:{viewer}/api/session"))["traces"]
+            done = [t for t in traces if t.get("status") == 200]
+            if len(done) == 2 or time.monotonic() > deadline:
+                break
+            time.sleep(0.1)
+        assert sorted(t["label"] for t in done) == ["GET /", "GET /?name=Ann"]
+    finally:
+        stop_with_children(process)
 
 
 @needs("gcc", "gdb", linux=True)
@@ -291,6 +464,9 @@ def test_go(tmp_path):
     (["java", "-jar", "app.jar"], "java"),
     (["go", "run", "."], "native"),
     (["cargo", "run"], "native"),
+    (["php", "-S", "localhost:8000"], "php"),
+    (["php8.3", "artisan", "serve"], "php"),
+    (["composer", "test"], "php"),
 ])
 def test_the_language_is_worked_out_from_the_command(command, language):
     assert languages.detect(command)[0] == language
@@ -303,6 +479,10 @@ def test_the_language_is_worked_out_from_the_command(command, language):
     ("out <- n * 2", "Sends `n * 2` to the channel `out`"),
     ("head = head->next;", "Works out `head->next` and stores it in `head`"),
     ("with_log do", "Calls `with_log` with a block"),
+    ("$this->items[] = $item;", "Appends `$item` to `$this->items`"),
+    ("$name ??= 'anon';", "Sets `$name` to `'anon'` if it has no value"),
+    ("} elseif ($total > 100) {", "Otherwise, checks whether `$total > 100`"),
+    ("require_once __DIR__ . '/cart.php';", "Loads `__DIR__ . '/cart.php'`"),
 ])
 def test_explanations(line, sentence):
     assert outline.describe(line)[1] == sentence

@@ -2,21 +2,21 @@
 
 This does not parse each language. It reads the shape that conventionally
 formatted code has (indentation and leading keywords), which covers
-JavaScript, TypeScript, Java, C, C++, Go, Rust and Ruby alike.
+JavaScript, TypeScript, Java, C, C++, Go, Rust, Ruby and PHP alike.
 """
 import re
 
-CONTROL = re.compile(r"^(?:\}\s*)?(if|else\s+if|elsif|elif|unless|for|foreach|while|until|switch|"
+CONTROL = re.compile(r"^(?:\}\s*)?(if|else\s+if|elseif|elsif|elif|unless|for|foreach|while|until|switch|"
                      r"match|select|try|catch|rescue|finally|else|loop|do|begin)\b")
-CLOSER = re.compile(r"^(?:[}\])]|end\b|else\b|elsif\b|catch\b|rescue\b|finally\b|ensure\b|when\b)")
+CLOSER = re.compile(r"^(?:[}\])]|end\b|end(?:if|for|foreach|while|switch)\b|else\b|elseif\b|elsif\b|catch\b|rescue\b|finally\b|ensure\b|when\b)")
 DEFINES = re.compile(r"^(?:(?:pub|export|default|async|static|public|private|protected|final|"
-                     r"abstract|inline|virtual|extern|unsafe)\s+)*"
+                     r"abstract|inline|virtual|extern|unsafe|readonly)\s+)*"
                      r"(def|fn|func|function|class|struct|enum|interface|impl|module|trait|type)\b"
                      r"\s*(?:\([^)]*\)\s*)?([A-Za-z_][\w:.]*)?")
 DECLARED = re.compile(r"(?:^|\s|\*|&)([A-Za-z_$@][\w$.\->\[\]]*(?:\s*,\s*[A-Za-z_$@]\w*)*)$")
 ASSIGN = re.compile(r"(?<![=!<>+\-*/%&|^:])(?::=|=(?![=>~]))")
-AUGMENT = re.compile(r"^(.+?)\s*(\+=|-=|\*=|/=|%=|\|\|=|&&=|<<=|>>=|\|=|&=|\^=)\s*(.+)$")
-CALL = re.compile(r"^(?:await\s+)?(?:new\s+)?[A-Za-z_$@][\w$.:\->!?\[\]<>]*\s*(\(|!\s*[\(\[])")
+AUGMENT = re.compile(r"^(.+?)\s*(\+=|-=|\*=|/=|%=|\*\*=|\.=|\?\?=|\|\|=|&&=|<<=|>>=|\|=|&=|\^=)\s*(.+)$")
+CALL = re.compile(r"^(?:await\s+)?(?:new\s+)?[A-Za-z_$@\\][\w$.:\->!?\[\]<>\\]*\s*(\(|!\s*[\(\[])")
 
 
 def short(text, limit=56):
@@ -31,7 +31,7 @@ def indent(line):
 
 def strip_comments(lines, language):
     """Return (code without comments, comment text) for every line."""
-    ruby, rust = language == "rb", language == "rs"
+    ruby, rust, php = language == "rb", language == "rs", language == "php"
     code, comments = [], []
     block = False
     quote = None
@@ -56,7 +56,7 @@ def strip_comments(lines, language):
                 continue
             if char in "\"`" or (char == "'" and (not rust or re.match(r"'(\\.|[^\\])'", line[i:]))):
                 quote = char
-            elif ruby and char == "#":
+            elif (ruby and char == "#") or (php and char == "#" and not line.startswith("#[", i)):
                 note.append(line[i + 1:])
                 break
             elif not ruby and line.startswith("//", i):
@@ -67,7 +67,10 @@ def strip_comments(lines, language):
                 continue
             out.append(char)
             i += 1
-        code.append("".join(out).rstrip())
+        text = "".join(out)
+        if php:
+            text = re.sub(r"<\?php\b|\?>", "", text)
+        code.append(text.rstrip())
         comments.append(" ".join(note).strip(" -=*/#!"))
     return code, comments
 
@@ -90,6 +93,18 @@ PRINTS = re.compile(r"^(console\.\w+|print|puts|printf|println!|eprintln!|System
 
 def idiom(s):
     """Lines whose meaning is a habit of one language."""
+    found = re.match(r"^(?:require|include)(?:_once)?\b\s*\(?(.+?)\)?$", s)
+    if found and ("$" in s or "'" in s or '"' in s):
+        return "call", f"Loads `{short(found.group(1))}`"
+    found = re.match(r"^unset\s*\((.+)\)$", s)
+    if found:
+        return "other", f"Removes `{short(found.group(1))}`"
+    found = re.match(r"^echo\b\s*(.+)$", s)
+    if found:
+        return "call", f"Outputs `{short(found.group(1))}`"
+    found = re.match(r"^(\$[\w\->:$\[\]'\"]*?)\[\]\s*=(?![=>])\s*(.+)$", s)
+    if found:
+        return "assign", f"Appends `{short(found.group(2))}` to `{found.group(1)}`"
     if PRINTS.match(s):
         return "call", "Prints to the console"
     found = re.match(r"^defer\s+(.+)$", s)
@@ -141,7 +156,7 @@ def describe(text):
             return "if", f"Checks whether `{what}`"
         if word == "unless":
             return "other", f"Runs the block unless `{what}`"
-        if word in ("else if", "elsif", "elif"):
+        if word in ("else if", "elseif", "elsif", "elif"):
             return "if", f"Otherwise, checks whether `{what}`"
         if word in ("while", "until"):
             return "while", (f"Repeats while `{what}`" if word == "while" else f"Repeats until `{what}`")
@@ -175,7 +190,8 @@ def describe(text):
     if augmented:
         target, op, value = (short(x, 30) for x in augmented.groups())
         words = {"+=": "Adds `{v}` to `{t}`", "-=": "Subtracts `{v}` from `{t}`",
-                 "*=": "Multiplies `{t}` by `{v}`", "/=": "Divides `{t}` by `{v}`"}
+                 "*=": "Multiplies `{t}` by `{v}`", "/=": "Divides `{t}` by `{v}`",
+                 ".=": "Appends `{v}` to `{t}`", "??=": "Sets `{t}` to `{v}` if it has no value"}
         return "assign", words.get(op, "Updates `{t}` using `{v}`").format(t=target, v=value)
     if re.match(r"^\S+(\+\+|--)$|^(\+\+|--)\S+$", s):
         return "assign", f"{'Adds 1 to' if '++' in s else 'Takes 1 from'} `{short(s.strip('+-'))}`"
@@ -192,7 +208,7 @@ def describe(text):
             left = typed.group(1)
         name = left if left.startswith(("[", "{", "(")) else (DECLARED.search(left) or [left, left])[1]
         name, value = short(name, 30), short(value.rstrip("{").strip() or value)
-        if re.match(r"^(-?[\d.]+|\"[^\"]*\"|'[^']*'|true|false|null|nil|None|\[\]|\{\}|[A-Za-z_]\w*)$", value):
+        if re.match(r"^(-?[\d.]+|\"[^\"]*\"|'[^']*'|true|false|null|nil|None|\[\]|\{\}|\$?[A-Za-z_]\w*|\[[^()]*\])$", value):
             return "assign", f"Stores `{value}` in `{name}`"
         verb = "Calls" if CALL.match(value) else "Works out"
         return "assign", f"{verb} `{value}` and stores it in `{name}`"

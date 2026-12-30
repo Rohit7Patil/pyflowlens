@@ -1,7 +1,7 @@
 # pyflowlens
 
 Watch your project run, one step at a time, across all its files. Works with
-Python, JavaScript, TypeScript, Ruby, Java, C, C++, Rust and Go.
+Python, JavaScript, TypeScript, PHP, Ruby, Java, C, C++, Rust and Go.
 
 Start your program through pyflowlens, use it as usual, then step through what
 happened in your browser: which file and function ran, which variables changed,
@@ -48,14 +48,19 @@ Put `pyflowlens run` in front of your command, or give it source files.
 |---|---|---|
 | JavaScript | Node 22 or newer | `pyflowlens run node server.js`, `pyflowlens run npm start` |
 | TypeScript | Node 22.18 or newer | `pyflowlens run server.ts` |
+| PHP | PHP 8.0 or newer | `pyflowlens run index.php`, `pyflowlens run php artisan serve` |
 | Ruby | Ruby 3 | `pyflowlens run app.rb` |
 | Java | JDK 17 or newer | `pyflowlens run Main.java`, `pyflowlens run java -jar app.jar` |
 | C, C++ | gcc or g++, GDB, Linux | `pyflowlens run main.c util.c`, `pyflowlens run ./myprogram` |
 | Rust | rustc or cargo, GDB, Linux | `pyflowlens run main.rs`, `pyflowlens run cargo run` |
 | Go | Go, GDB, Linux | `pyflowlens run main.go`, `pyflowlens run go run .` |
 
-- **Web servers:** Python and Node show each request separately. In the other
-  languages a server appears as one long run.
+- **Web servers:** Python, Node and PHP show each request separately. In the
+  other languages a server appears as one long run.
+- **PHP web apps** are recorded on PHP's built-in server, for example
+  `pyflowlens run php -S localhost:8000 -t public`, or with `php artisan serve`.
+  Apache, PHP-FPM and containers you start yourself are not recorded. Start
+  `artisan serve` directly, not through `composer run dev`.
 - **Your own build:** to record a program you built yourself, build it with
   debugging information and no optimisation (C and C++: `-g -O0`), and run
   pyflowlens from the project folder.
@@ -69,7 +74,7 @@ Put `pyflowlens run` in front of your command, or give it source files.
 ### Full-stack projects
 
 Start the backend with pyflowlens and the frontend as you always do. Use your app
-in the browser. With a Python or Node backend, each API call appears at the top
+in the browser. With a Python, Node or PHP backend, each API call appears at the top
 of the viewer as its own walkthrough.
 
 ### Try the example
@@ -105,6 +110,9 @@ then click the shop's buttons.
   enums and structs returned from a function.
 - **Only your project's files** are recorded. Calls into libraries run normally
   and you see their results.
+- **PHP notices the recording in small ways:** stack traces have an extra entry,
+  and warnings from file functions such as `mkdir` or `include` are worded or
+  located a little differently.
 - **For development, not production.** Recording slows your code while it runs,
   and auto-reload is switched off. Restart pyflowlens after editing code.
 - **One process.** Work done in child processes (multiprocessing, Celery or

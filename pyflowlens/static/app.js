@@ -217,9 +217,11 @@ function sentence(i) {
     return `Back in \`${shortName(frame)}\` after \`${shortName(child)}\`.${result}`;
   }
   if (step.ev === "raise") return `\`${shortName(frame)}\` stops with an error: ${step.exc}`;
-  if (step.ev === "suspend") return step.why === "await"
-    ? "Pauses here to wait. Other work can run in the meantime."
-    : `Hands ${quoted(step.value)} to the caller and pauses here.`;
+  if (step.ev === "suspend") {
+    if (step.why === "await") return "Pauses here to wait. Other work can run in the meantime.";
+    const given = step.value ? quoted(step.value) : "a value";
+    return `Hands ${given} to the caller and pauses here.`;
+  }
   if (step.ev === "resume") return "Carries on from where it paused.";
 
   let text = (note ? note.text : "Runs this line") + ".";
@@ -409,6 +411,8 @@ const STRING = `"(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'`;
 const GRAMMARS = {
   py: { comment: "#.*$", text: `[rbfRBF]{0,2}(?:"""|\'\'\')|[rbfRBF]{0,2}(?:${STRING})`,
     keys: "False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case" },
+  php: { comment: "(?:\\/\\/|#(?!\\[)).*$", text: `\\/\\*|${STRING}`,
+    keys: "abstract and array as break case catch class clone const continue declare default do echo else elseif empty enum extends final finally fn for foreach function global if implements include include_once instanceof interface isset list match namespace new null or parent private protected public readonly require require_once return self static switch this throw trait true false try unset use var while xor yield" },
   rb: { comment: "#.*$", text: STRING,
     keys: "alias and begin break case class def defined do else elsif end ensure false for if in module next nil not or redo rescue retry return self super then true undef unless until when while yield require attr_accessor attr_reader" },
   c: { comment: "\\/\\/.*$", text: `\\/\\*|\`|${STRING}`,

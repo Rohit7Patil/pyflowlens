@@ -5,14 +5,14 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "pyflowlens"
 dynamic = ["version"]
-description = "Step-by-step visual walkthroughs of how a project executes: Python, JavaScript, Java, C, Go and more"
+description = "Step-by-step visual walkthroughs of how a project executes: Python, JavaScript, PHP, Java, C, Go and more"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Rohit7Patil" }]
 keywords = ["debugging", "visualization", "tracing", "education", "flask", "fastapi", "django",
-    "javascript", "typescript", "java", "cpp", "rust", "golang", "ruby"]
+    "javascript", "typescript", "java", "cpp", "rust", "golang", "ruby", "php", "laravel"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Web Environment",
@@ -38,7 +38,7 @@ packages = ["pyflowlens", "pyflowlens.static", "pyflowlens.languages", "pyflowle
 
 [tool.setuptools.package-data]
 pyflowlens = ["static/*", "languages/node/*.cjs", "languages/node/*.mjs",
-    "languages/node/vendor/*", "languages/ruby/*.rb", "languages/java/*.java"]
+    "languages/node/vendor/*", "languages/ruby/*.rb", "languages/php/*.php", "languages/java/*.java"]
 
 [tool.setuptools.dynamic]
 version = { attr = "pyflowlens.__version__" }

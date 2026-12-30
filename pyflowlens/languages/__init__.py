@@ -3,6 +3,7 @@
 `detect` works out the language from the command, `run` records it.
 """
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -15,6 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 NODE_TOOLS = {"node", "nodejs", "npm", "npx", "yarn", "pnpm", "nodemon"}
 RUBY_TOOLS = {"ruby", "bundle", "rails", "rake", "rackup"}
+PHP_TOOLS = {"composer", "phpunit", "pest"}
 NODE_FILES = (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts")
 NATIVE_FILES = (".c", ".cpp", ".cc", ".cxx", ".rs", ".go")
 
@@ -30,6 +32,8 @@ def detect(command):
         return "node", command
     if tool in RUBY_TOOLS:
         return "ruby", command
+    if tool in PHP_TOOLS or re.fullmatch(r"php(\d+(\.\d+)?)?", tool):
+        return "php", command
     if tool == "java":
         return "java", command[1:]
     if tool in ("go", "cargo") and command[1:2] == ["run"]:
@@ -44,8 +48,13 @@ def detect(command):
             return "java", command
         if lower.endswith(NATIVE_FILES):
             return "native", command
+        if lower.endswith(".php"):
+            return "php", ["php", *command]
         with open(first, "rb") as handle:
-            magic = handle.read(4)
+            head = handle.read(80)
+        magic = head[:4]
+        if head.startswith(b"#!") and b"php" in head.split(b"\n")[0]:     # artisan, for one
+            return "php", ["php", *command]
         if magic in (b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"):
             return "native", command
     return "python", command
@@ -58,9 +67,9 @@ def need(program, why):
     return found
 
 
-def follow(command, env):
+def follow(command, env, cwd=None):
     """Run a program to the end. Stopping pyflowlens stops the program too."""
-    process = subprocess.Popen(command, env=env)
+    process = subprocess.Popen(command, env=env, cwd=cwd)
     stopped = []
 
     def stop(number, frame):
@@ -90,12 +99,16 @@ def recorder_env(tracer, folder):
 
 
 def run_hooked(tracer, language, command, assembler):
-    """Node and Ruby load the recorder into every process through an env variable."""
+    """Node, Ruby and PHP load the recorder into every process through an env variable."""
     command = [need(command[0], f"recording {language}") if not os.path.isfile(command[0])
                else command[0], *command[1:]]
     with tempfile.TemporaryDirectory(prefix="pyflowlens-") as folder:
         env = recorder_env(tracer, folder)
-        if language == "node":
+        start_in = None
+        if language == "php":
+            from . import php
+            command, start_in = php.prepare(command, env, folder)
+        elif language == "node":
             hook = os.path.join(HERE, "node", "register.cjs").replace("\\", "/")
             env["NODE_OPTIONS"] = f'{env.get("NODE_OPTIONS", "")} --require "{hook}"'.strip()
         else:
@@ -106,14 +119,14 @@ def run_hooked(tracer, language, command, assembler):
         tail = Tail(folder, assembler)
         tail.start()
         try:
-            return follow(command, env)
+            return follow(command, env, start_in)
         finally:
             tail.close()
 
 
 def run(tracer, language, command):
     assembler = Assembler(tracer)
-    if language in ("node", "ruby"):
+    if language in ("node", "ruby", "php"):
         return run_hooked(tracer, language, command, assembler)
     if language == "java":
         from . import jvm

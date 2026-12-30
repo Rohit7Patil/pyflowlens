@@ -106,7 +106,8 @@ class Assembler:
     def _vars(event):
         if "vars" not in event:
             return None
-        return {name: redact(value, name.replace("global ", ""))
+        # PHP names keep their "$", which the rules for secret names do not expect.
+        return {name: redact(value, name.replace("global ", "").lstrip("$"))
                 for name, value in event["vars"].items()}
 
     def _flush(self, live, now):
@@ -200,7 +201,8 @@ class Assembler:
         if live is None:
             return
         self._flush(live, self._vars(event))
-        self.tracer._add(live.trace, {"f": live.frame["id"], "ev": "suspend", "why": "await",
+        self.tracer._add(live.trace, {"f": live.frame["id"], "ev": "suspend",
+                                      "why": event.get("why") or "await",
                                       "line": event.get("line") or live.line})
         live.pending = None
 
@@ -265,7 +267,7 @@ class Tail(threading.Thread):
             self.offsets[name] = self.offsets.get(name, 0) + end
             for line in data[:end].splitlines():
                 try:
-                    event = json.loads(line)
+                    event = json.loads(line.decode("utf-8", "replace"))
                 except ValueError:
                     self.assembler.report()
                     continue

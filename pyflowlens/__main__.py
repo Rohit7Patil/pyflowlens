@@ -27,6 +27,8 @@ examples:
   pyflowlens run manage.py runserver
   pyflowlens run node server.js       (also .ts, npm start)
   pyflowlens run app.rb
+  pyflowlens run index.php
+  pyflowlens run php -S localhost:8000 -t public      (or php artisan serve)
   pyflowlens run Main.java
   pyflowlens run main.c               (also .cpp, .rs, .go)
 """
