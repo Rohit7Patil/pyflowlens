@@ -30,6 +30,13 @@ def needs(*programs, linux=False):
     return pytest.mark.skipif(bool(missing), reason=f"needs {', '.join(missing)}")
 
 
+def php_version():
+    if not shutil.which("php"):
+        return 0
+    done = subprocess.run(["php", "-r", "echo PHP_VERSION_ID;"], capture_output=True, text=True, timeout=30)
+    return int(done.stdout or 0)
+
+
 def free_port():
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -272,6 +279,13 @@ def test_php_runs_the_same_when_recorded(tmp_path):
             if ($i > 2) echo "braceless $i\\n"; else echo "no\\n";
             for ($j = 0; $j < 2; $j++): echo $j; endfor;
             echo "\\n", match (true) { $i > 1 => "big", default => "small" }, "\\n";
+            set_error_handler(function (int $level, string $message, string $file, int $line) {
+                echo basename($file), ":$line $message\\n";
+            });
+            unlink('missing');
+            restore_error_handler();
+            @rmdir('missing');
+            echo error_get_last()['message'], "\\n";
             set_exception_handler(function (Throwable $error) {
                 echo "handled ", $error->getMessage(), "\\n";
             });
@@ -282,6 +296,37 @@ def test_php_runs_the_same_when_recorded(tmp_path):
     plain = subprocess.run(["php", "main.php"], cwd=tmp_path, capture_output=True, text=True, timeout=60)
     assert run.output == plain.stdout
     assert "handled once" in run.output
+
+
+@pytest.mark.skipif(php_version() < 80400, reason="property hooks need PHP 8.4")
+def test_php_property_hooks(tmp_path):
+    run = record(tmp_path, {"main.php": """
+        <?php
+        class Person
+        {
+            public string $name = '' {
+                get => ucfirst($this->name);
+                set(string $value) {
+                    $clean = trim($value);
+                    $this->name = $clean;
+                }
+            }
+            public array $tags = [] {
+                &get {
+                    return $this->tags;
+                }
+            }
+        }
+
+        $person = new Person();
+        $person->name = ' asha ';
+        $person->tags[] = 'new';
+        echo $person->name, " ", implode(',', $person->tags), "\\n";
+    """}, "main.php")
+    # Returning from "&get" must still hand back the property itself, not a copy.
+    assert run.output == "Asha new\n"
+    assert run.seen("$clean") == ['"asha"']
+    assert run.of("Person::$name::set") and run.of("Person::$tags::get")
 
 
 @needs("php")

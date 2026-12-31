@@ -20,18 +20,28 @@ final class PyflowlensStream
         @stream_wrapper_restore('file');
     }
 
-    /** Call a file function the way PHP would have, without coming back here. */
-    private function native(callable $call, mixed ...$args): mixed
+    /**
+     * Call a file function the way PHP would have, without coming back here.
+     * A warning it raises is passed on as coming from the program's line, not ours.
+     */
+    private function native(callable $call, bool $report = true): mixed
     {
         self::off();
+        $warnings = [];
+        set_error_handler(function (int $level, string $message) use (&$warnings): bool {
+            $warnings[] = $message;
+            return true;
+        });
         try {
-            if ($this->context) {
-                $args[] = $this->context;
-            }
-            return $call(...$args);
+            $result = $call();
         } finally {
+            restore_error_handler();
             self::on();
         }
+        foreach ($report ? $warnings : [] as $message) {
+            PyflowlensRecorder::warn($message);
+        }
+        return $result;
     }
 
     public function stream_open(string $path, string $mode, int $options, ?string &$opened): bool
@@ -90,19 +100,14 @@ final class PyflowlensStream
 
     public function stream_metadata(string $path, int $option, mixed $value): bool
     {
-        self::off();
-        try {
-            clearstatcache(true, $path);
-            return match ($option) {
-                STREAM_META_TOUCH => touch($path, ...$value),
-                STREAM_META_OWNER_NAME, STREAM_META_OWNER => chown($path, $value),
-                STREAM_META_GROUP_NAME, STREAM_META_GROUP => chgrp($path, $value),
-                STREAM_META_ACCESS => chmod($path, $value),
-                default => false,
-            };
-        } finally {
-            self::on();
-        }
+        clearstatcache(true, $path);
+        return $this->native(fn () => match ($option) {
+            STREAM_META_TOUCH => touch($path, ...$value),
+            STREAM_META_OWNER_NAME, STREAM_META_OWNER => chown($path, $value),
+            STREAM_META_GROUP_NAME, STREAM_META_GROUP => chgrp($path, $value),
+            STREAM_META_ACCESS => chmod($path, $value),
+            default => false,
+        });
     }
 
     public function url_stat(string $path, int $flags): array|false
@@ -122,7 +127,11 @@ final class PyflowlensStream
     private function change(callable $call, string $path, mixed ...$args): bool
     {
         clearstatcache(true, $path);
-        return (bool) $this->native($call, $path, ...$args);
+        $args = [$path, ...$args];
+        if ($this->context) {
+            $args[] = $this->context;
+        }
+        return (bool) $this->native(fn () => $call(...$args));
     }
 
     public function unlink(string $path): bool { return $this->change('unlink', $path); }
@@ -135,7 +144,9 @@ final class PyflowlensStream
 
     public function dir_opendir(string $path, int $options): bool
     {
-        $this->handle = $this->native('opendir', $path);
+        // PHP reports a failure to open itself, so ours would be a second warning.
+        $this->handle = $this->native(
+            fn () => $this->context ? opendir($path, $this->context) : opendir($path), false);
         return (bool) $this->handle;
     }
 

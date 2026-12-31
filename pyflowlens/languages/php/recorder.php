@@ -73,6 +73,44 @@ final class PyflowlensRecorder
 
     // Nothing that goes wrong while looking may reach the program: not an
     // exception, and not a warning for its own error handler to see.
+    /** Raise a file operation's warning as PHP would have, on the program's own line. */
+    public static function warn(string $message): void
+    {
+        [$file, $line] = ['Unknown', 0];
+        foreach (debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS) as $frame) {
+            if (isset($frame['file']) && dirname($frame['file']) !== __DIR__) {
+                [$file, $line] = [$frame['file'], $frame['line']];
+                break;
+            }
+        }
+        $handler = set_error_handler(null);     // only to see which one the program has
+        restore_error_handler();
+        if ($handler !== null && $handler(E_WARNING, $message, $file, $line) !== false) {
+            return;
+        }
+        if (!(error_reporting() & E_WARNING)) {
+            if ($handler === null) {
+                @trigger_error($message, E_USER_WARNING);   // so error_get_last() still has it
+            }
+            return;
+        }
+        if (ini_get('log_errors')) {
+            error_log("PHP Warning:  $message in $file on line $line");
+        }
+        $show = strtolower((string) ini_get('display_errors'));
+        if (!in_array($show, ['1', 'on', 'yes', 'true', 'stdout', 'stderr'], true)) {
+            return;
+        }
+        $text = PHP_SAPI !== 'cli' && ini_get('html_errors')
+            ? "<br />\n<b>Warning</b>:  $message in <b>$file</b> on line <b>$line</b><br />\n"
+            : "\nWarning: $message in $file on line $line\n";
+        if ($show === 'stderr' && PHP_SAPI === 'cli') {
+            fwrite(STDERR, $text);
+        } else {
+            echo $text;
+        }
+    }
+
     public static function hush(): void
     {
         set_error_handler([self::class, 'ignore']);

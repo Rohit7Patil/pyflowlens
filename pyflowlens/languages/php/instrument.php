@@ -57,7 +57,7 @@ final class PyflowlensInstrumenter
     {
         return ['type' => $type, 'statement' => $statement, 'start' => $start, 'function' => null,
             'class' => null, 'case' => false, 'ternary' => 0, 'loop' => null, 'owner' => null,
-            'line' => 0, 'byRef' => false, 'self' => 'null'];
+            'line' => 0, 'byRef' => false, 'self' => 'null', 'trait' => false];
     }
 
     private static function holds(array $context): bool
@@ -186,6 +186,7 @@ final class PyflowlensInstrumenter
                 $this->closeBrace($p, $this->pop());
             } elseif ($id === 59) {                             // ;
                 $this->stack[$n]['function'] = null;             // an abstract method has no body
+                $this->stack[$n]['trait'] = false;
                 if (self::holds($this->stack[$n])) {
                     $this->stack[$n]['start'] = true;
                 }
@@ -208,6 +209,15 @@ final class PyflowlensInstrumenter
                     && !in_array($previous, [T_DOUBLE_COLON, T_FUNCTION, T_OBJECT_OPERATOR,
                         T_NULLSAFE_OBJECT_OPERATOR, T_CONST], true)) {
                 $this->stack[$n]['class'] = $this->id($p + 1) === T_STRING;    // named, not "new class"
+            } elseif ($id === T_USE && $this->stack[$n]['type'] === 'class') {
+                $this->stack[$n]['trait'] = true;                // a "{" now lists a trait's changes
+            } elseif ($id === T_DOUBLE_ARROW && $this->stack[$n]['type'] === 'hooks') {
+                $this->stack[$n]['function'] = null;             // "get => ...;" has no body
+            } elseif ($id === T_STRING && $this->stack[$n]['type'] === 'hooks'
+                    && in_array(strtolower($this->tokens[$i][1]), ['get', 'set'], true)) {
+                // A property hook (PHP 8.4) is a method, though it never says "function".
+                $this->stack[$n]['function'] = ['line' => $this->tokens[$i][2], 'statement' => false,
+                    'byRef' => ($this->token($p - 1)[1] ?? '') === '&', 'method' => true];
             } elseif ($id === T_RETURN) {
                 $this->wrapReturn($p);
             } elseif (($id === T_STRING || $id === T_NAME_FULLY_QUALIFIED)
@@ -332,6 +342,12 @@ final class PyflowlensInstrumenter
                 $block['loop'] = $header[2];
             }
             return $block;
+        }
+        // After a property or a promoted parameter, "{" opens its hooks.
+        if (in_array($context['type'], ['class', 'brackets'], true) && !$context['trait']
+                && !in_array($previous, [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON,
+                    T_NS_SEPARATOR, 36], true)) {
+            return self::context('hooks');
         }
         if (in_array($previous, [T_ELSE, T_DO, T_TRY, T_FINALLY, T_NAMESPACE], true)
                 || $this->id($p - 2) === T_NAMESPACE) {

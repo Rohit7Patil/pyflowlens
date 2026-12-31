@@ -30,5 +30,9 @@ jobs:
       - name: Install GDB
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y gdb
+      - name: Install PHP
+        if: runner.os == 'macOS'
+        run: brew install php
+      - run: php -v
       - run: pip install -e ".[test]"
       - run: pytest -q -rs

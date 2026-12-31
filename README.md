@@ -61,6 +61,8 @@ Put `pyflowlens run` in front of your command, or give it source files.
   `pyflowlens run php -S localhost:8000 -t public`, or with `php artisan serve`.
   Apache, PHP-FPM and containers you start yourself are not recorded. Start
   `artisan serve` directly, not through `composer run dev`.
+- **PHP property hooks** (8.4) with a `{ ... }` body show as their own steps.
+  One-line `get => ...;` hooks do not.
 - **Your own build:** to record a program you built yourself, build it with
   debugging information and no optimisation (C and C++: `-g -O0`), and run
   pyflowlens from the project folder.
@@ -111,8 +113,8 @@ then click the shop's buttons.
 - **Only your project's files** are recorded. Calls into libraries run normally
   and you see their results.
 - **PHP notices the recording in small ways:** stack traces have an extra entry,
-  and warnings from file functions such as `mkdir` or `include` are worded or
-  located a little differently.
+  and the warning for a file that can't be opened (for example by `include` or
+  `file_get_contents`) is worded differently.
 - **For development, not production.** Recording slows your code while it runs,
   and auto-reload is switched off. Restart pyflowlens after editing code.
 - **One process.** Work done in child processes (multiprocessing, Celery or
