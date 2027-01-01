@@ -86,11 +86,15 @@ function breaksOut(loop) {
   return search(loop.body, false);
 }
 
-function instrument(source, filename, sourceType) {
+// For Node the file that is loaded is the file that was written. A browser may be
+// given generated code, so it passes `options.locate(node)`, which answers where
+// a node came from as {file, line}, or null if it is not the project's code.
+function instrument(source, filename, sourceType, options = {}) {
   const tree = parse(source, sourceType);
   const edits = [];
   const add = (at, text) => edits.push({ at, text });
-  const file = JSON.stringify(filename);
+  const locate = options.locate || ((node) => ({ file: filename, line: node.loc.start.line }));
+  const hidden = options.hide || (() => false);
 
   const vars = (scope) => {
     const entries = [...new Set(scope.locals)].map((n) => `${JSON.stringify(n)}:()=>${n}`);
@@ -99,7 +103,26 @@ function instrument(source, filename, sourceType) {
     return `{${entries.join(",")}}`;
   };
   const nested = (scope) => ({ ...scope, locals: [...scope.locals] });
-  const line = (node, scope) => `;__pf.line(${node.loc.start.line},${vars(scope)});`;
+  // The line a node is on, if it belongs to the file whose code is being run here.
+  const lineOf = (node, scope) => {
+    const at = scope.file && locate(node);
+    return at && at.file === scope.file ? at.line : null;
+  };
+  const line = (node, scope) => {
+    const number = lineOf(node, scope);
+    return number === null ? "" : `;__pf.line(${number},${vars(scope)});`;
+  };
+  const declare = (node, scope) => {
+    if (lineOf(node, scope) !== null) scope.locals.push(...declaredBy(node).filter((n) => !hidden(n)));
+  };
+  // The project file that this list of statements was written in, if any.
+  const homeOf = (list) => {
+    for (const statement of list) {
+      const at = statement.type !== "ImportDeclaration" && locate(statement);
+      if (at) return at.file;
+    }
+    return null;
+  };
 
   function functionName(node, parent) {
     if (node.id) return node.id.name;
@@ -108,9 +131,23 @@ function instrument(source, filename, sourceType) {
     if (parent.type === "MethodDefinition" || parent.type === "Property" || parent.type === "PropertyDefinition") {
       return parent.key.name || String(parent.key.value || "method");
     }
-    if (parent.type === "AssignmentExpression") return source.slice(parent.left.start, parent.left.end).slice(0, 40);
+    if (parent.type === "AssignmentExpression") {
+      const left = source.slice(parent.left.start, parent.left.end).slice(0, 40);
+      return left.startsWith("_cache[") ? "template event handler" : left;      // as Vue compiles @click="..."
+    }
     if (parent.type === "CallExpression" || parent.type === "NewExpression") {
-      const callee = source.slice(parent.callee.start, parent.callee.end).split("\n").pop().slice(-30);
+      let target = parent.callee;
+      while (target.type === "ParenthesizedExpression" || target.type === "SequenceExpression") {
+        target = target.expression || target.expressions[target.expressions.length - 1];   // (0, api.get)
+      }
+      let callee = source.slice(target.start, target.end).split("\n").pop();
+      if ((callee.length > 30 || callee.includes("__WEBPACK")) && target.type === "MemberExpression" &&
+          target.property.name) {
+        callee = target.property.name;          // better "addEventListener" than its last 30 letters
+      }
+      callee = callee.slice(-30);
+      if (callee === "_renderList") return "v-for item";
+      if (callee === "_withModifiers" || callee === "_withKeys") return "template event handler";
       const first = parent.arguments[0];
       const route = first && typeof first.value === "string" ? ` "${first.value.slice(0, 30)}"` : "";
       return `${callee}${route} callback`;
@@ -118,7 +155,27 @@ function instrument(source, filename, sourceType) {
     return "callback";
   }
 
+  // Is this the function a bundler puts around a whole module? Others, such as a
+  // Vue component's setup(), keep their own name.
+  const aroundModule = (node, parent) =>
+    node.params.some((p) => p.type === "Identifier" && /webpack|turbopack|^(module|exports|require)$/.test(p.name)) ||
+    Boolean(parent && parent.type === "Property" && String(parent.key.value || "").includes("/")) ||
+    (!node.id && !["VariableDeclarator", "Property", "MethodDefinition"].includes(parent && parent.type));
+
   function enterFunction(node, parent, outerScope, className, isMethod) {
+    const at = locate(node);
+    let file = at && at.file, wrapper = false;
+    if (!file && node.body.type === "BlockStatement") {
+      file = homeOf(node.body.body);        // a bundler's wrapper around one module
+      wrapper = Boolean(file);
+    }
+    if (!file) {                            // not the project's: only look inside it
+      const scope = { locals: [], outer: [], hasThis: false, isModule: false, file: null };
+      node.params.forEach((p) => visit(p, node, scope));
+      if (node.body.type === "BlockStatement") return statements(node.body.body, node.body, scope);
+      return visit(node.body, node, scope);
+    }
+    const defLine = at ? at.line : 1;
     let name = functionName(node, parent);
     if (className) name = name === "constructor" ? `${className}.constructor` : `${className}.${name}`;
     const params = node.params.flatMap((p) => namesIn(p));
@@ -127,16 +184,19 @@ function instrument(source, filename, sourceType) {
     for (const [n, label] of outerScope.outer) if (used.has(n)) outer.push([n, label]);
     for (const n of outerScope.locals) if (used.has(n)) outer.push([n, outerScope.isModule ? `global ${n}` : n]);
     const scope = {
-      locals: params, outer: outer.filter(([n]) => !params.includes(n)), isModule: false,
+      locals: wrapper ? [] : params.filter((n) => !hidden(n)), outer: outer.filter(([n]) => !params.includes(n)),
+      isModule: wrapper, file, defLine,
       // An arrow function shares its surroundings' "this"; only show it for real methods.
       hasThis: isMethod && node.type !== "ArrowFunctionExpression",
     };
     node.params.forEach((p) => visit(p, node, scope));
-    const enter = `const __pf=globalThis.__pyfl.enter(${file},${JSON.stringify(name)},${node.loc.start.line},${node.async},${vars({ ...scope, hasThis: false })});try{`;
+    const shown = wrapper && !aroundModule(node, parent) ? `,${JSON.stringify(name)}` : "";
+    const enter = wrapper ? `const __pf=globalThis.__pyfl.module(${JSON.stringify(file)}${shown});try{`
+      : `const __pf=globalThis.__pyfl.enter(${JSON.stringify(file)},${JSON.stringify(name)},${defLine},${node.async},${vars({ ...scope, hasThis: false })});try{`;
     const leave = "}catch(__e){__pf.raise(__e);throw __e}finally{__pf.exit()}";
 
     if (node.body.type !== "BlockStatement") {
-      add(node.body.start, `{${enter}return __pf.ret(${node.body.loc.start.line},${vars(scope)},(`);
+      add(node.body.start, `{${enter}return __pf.ret(${lineOf(node.body, scope) || defLine},${vars(scope)},(`);
       visit(node.body, node, scope);
       add(node.body.end, `))${leave}}`);
       return;
@@ -166,7 +226,7 @@ function instrument(source, filename, sourceType) {
     if (loop && (core.type === "ForInStatement" || core.type === "ForOfStatement") && !breaksOut(core)) {
       add(node.end, line(node, scope));
     }
-    scope.locals.push(...declaredBy(node));
+    declare(node, scope);
     if (bare && bare.type === "ClassDeclaration" && bare.id) add(node.end, `;globalThis.__pyfl.own(${bare.id.name});`);
   }
 
@@ -213,11 +273,14 @@ function instrument(source, filename, sourceType) {
       case "DoWhileStatement":
       case "ForStatement": {
         const inside = nested(scope);
-        if (node.init) { visit(node.init, node, inside); inside.locals.push(...declaredBy(node.init)); }
-        if (node.test) {
-          add(node.test.start, `__pf.test(${node.loc.start.line},${vars(inside)},(`);
+        if (node.init) { visit(node.init, node, inside); declare(node.init, inside); }
+        const tested = node.test && lineOf(node, inside);
+        if (tested) {
+          add(node.test.start, `__pf.test(${tested},${vars(inside)},(`);
           visit(node.test, node, inside);
           add(node.test.end, "))");
+        } else if (node.test) {
+          visit(node.test, node, inside);
         }
         if (node.update) visit(node.update, node, inside);
         return block(node.body, node, inside, node.test ? null : (s) => line(node, s));
@@ -226,8 +289,9 @@ function instrument(source, filename, sourceType) {
       case "ForOfStatement": {
         const inside = nested(scope);
         visit(node.right, node, scope);
-        inside.locals.push(...(node.left.type === "VariableDeclaration"
-          ? node.left.declarations.flatMap((d) => namesIn(d.id)) : []));
+        if (node.left.type === "VariableDeclaration") {
+          inside.locals.push(...node.left.declarations.flatMap((d) => namesIn(d.id)).filter((n) => !hidden(n)));
+        }
         return block(node.body, node, inside, (s) => line(node, s));
       }
       case "SwitchStatement":
@@ -239,15 +303,21 @@ function instrument(source, filename, sourceType) {
         inside.locals.push(...namesIn(node.param));
         return statements(node.body.body, node.body, inside);
       }
-      case "ReturnStatement":
-        if (!node.argument) return add(node.start + 6, ` __pf.ret(${node.loc.start.line},${vars(scope)})`);
-        add(node.argument.start, ` __pf.ret(${node.loc.start.line},${vars(scope)},(`);
+      case "ReturnStatement": {
+        if (!scope.file) {
+          if (node.argument) visit(node.argument, node, scope);
+          return;
+        }
+        const number = lineOf(node, scope) || scope.defLine || 1;
+        if (!node.argument) return add(node.start + 6, ` __pf.ret(${number},${vars(scope)})`);
+        add(node.argument.start, ` __pf.ret(${number},${vars(scope)},(`);
         visit(node.argument, node, scope);
         return add(node.argument.end, "))");
+      }
       case "AwaitExpression":
       case "YieldExpression": {
-        if (node.delegate) return visit(node.argument, node, scope);
-        const pause = `__pf.pause(${node.loc.start.line},${vars(scope)},`;
+        if (node.delegate || !scope.file) return node.argument && visit(node.argument, node, scope);
+        const pause = `__pf.pause(${lineOf(node, scope) || scope.defLine || 1},${vars(scope)},`;
         add(node.start, "__pf.resume(");
         if (node.argument) {
           add(node.argument.start, ` ${pause}(`);
@@ -262,14 +332,23 @@ function instrument(source, filename, sourceType) {
     }
   }
 
-  const body = tree.body;
+  let body = tree.body, end = source.length;
+  // webpack puts a block around each module that it runs through eval().
+  if (options.locate && body.length === 1 && body[0].type === "BlockStatement") {
+    end = body[0].end - 1;
+    body = body[0].body;
+  }
   let first = 0;
   while (first < body.length && body[first].directive) first++;
   if (first >= body.length) return source;
-  const scope = { locals: [], outer: [], hasThis: false, isModule: true };
-  add(body[first].start, `const __pf=globalThis.__pyfl.module(${file});`);
+  const scope = { locals: [], outer: [], hasThis: false, isModule: true,
+    file: options.locate ? homeOf(body) : filename };
+  if (options.prelude) add(body[first].start, options.prelude);
+  // Classic scripts in a page share their top level, where a second "const" is an error.
+  const keyword = options.locate ? "var" : "const";
+  if (scope.file) add(body[first].start, `${keyword} __pf=globalThis.__pyfl.module(${JSON.stringify(scope.file)});`);
   statements(body.slice(first), tree, scope);
-  add(source.length, `\n;__pf.end(${vars(scope)});__pf.exit();\n`);
+  if (scope.file) add(end, `\n;__pf.end(${vars(scope)});__pf.exit();\n`);
 
   // Insertions at one spot keep the order they were made in: outer before inner
   // when opening, inner before outer when closing.
@@ -285,9 +364,9 @@ function instrument(source, filename, sourceType) {
 let complained = false;
 
 // Never let a mistake here stop the person's program from loading.
-function safeInstrument(source, filename, sourceType) {
+function safeInstrument(source, filename, sourceType, options) {
   try {
-    const out = instrument(source, filename, sourceType);
+    const out = instrument(source, filename, sourceType, options);
     parse(out, sourceType);
     return out;
   } catch (error) {
@@ -297,4 +376,4 @@ function safeInstrument(source, filename, sourceType) {
   }
 }
 
-module.exports = { instrument: safeInstrument, shouldRecord, within };
+module.exports = { instrument: safeInstrument, shouldRecord, within, parse };

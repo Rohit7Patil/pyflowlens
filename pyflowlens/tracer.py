@@ -60,6 +60,7 @@ class Trace:
     def summary(self):
         return {"id": self.id, "kind": self.kind, "label": self.label, "done": self.done,
                 "truncated": self.truncated, "steps": len(self.steps), "ms": self.ms,
+                "started": int(self.started * 1000),
                 "files": sorted({f["file"] for f in self.frames}), **self.meta}
 
     def full(self):
@@ -165,7 +166,7 @@ class Tracer:
         self._next_id += 1
         self.traces.append(trace)
         if trace.kind == "request":
-            self.main.label = "Startup"
+            self.main.label = "Startup"       # what ran before the first request
         if len(self.traces) > self.max_traces:
             for old in self.traces:
                 if old is not self.main:

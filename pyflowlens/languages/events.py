@@ -17,6 +17,12 @@ One event is one dict:
     {"e": "request", "tr": "r1", "method": "GET", "path": "/", "query": "", "origin": ""}
     {"e": "done",    "tr": "r1", "status": 200}
 
+The browser recorder also reports what the person did, and requests it sent:
+
+    {"e": "action",  "tr": "a1", "label": "Click button \u201cAdd\u201d", "at": 0}
+    {"e": "fetch",   "id": 7, "key": "k1", "method": "GET", "path": "/api", "query": "", "at": 0}
+    {"e": "fetched", "key": "k1", "status": 200}
+
 Values use the shapes of serialize.py, for example {"k": "num", "v": "3"}.
 """
 import json
@@ -69,12 +75,14 @@ class _Live:
 
 
 class Assembler:
-    KINDS = ("call", "line", "return", "raise", "error", "suspend", "resume", "request", "done")
+    KINDS = ("call", "line", "return", "raise", "error", "suspend", "resume", "request", "done",
+             "action", "fetch", "fetched")
 
     def __init__(self, tracer):
         self.tracer = tracer
         self.live = {}          # (source, call id) -> _Live
         self.traces = {}        # (source, request id) -> Trace
+        self.sent = {}          # (source, key) -> (trace, step) of a request awaiting its answer
         self._complained = False
 
     def feed(self, source, event):
@@ -111,7 +119,10 @@ class Assembler:
                 for name, value in event["vars"].items()}
 
     def _flush(self, live, now):
-        if live.pending is None or now is None:
+        if live.pending is None:
+            live.child = None      # it ran before this frame had taken a step
+            return
+        if now is None:
             return
         changed = {k: v for k, v in now.items() if live.seen.get(k) != v}
         removed = [k for k in live.seen if k not in now]
@@ -142,6 +153,35 @@ class Assembler:
             trace.meta["status"] = event.get("status")
             self.tracer.finish(trace)
 
+    def _action(self, source, event):
+        label = str(event.get("label") or "Something in the browser")[:120]
+        if looks_secret(label):
+            label = "Something in the browser"
+        trace = self.traces[(source, event["tr"])] = Trace(self.tracer, "browser", label, fetches=[])
+        if isinstance(event.get("at"), (int, float)):
+            trace.started = event["at"] / 1000      # when it happened, not when we heard
+
+    def _fetch(self, source, event):
+        live = self._find(source, event)
+        if live is None:
+            return
+        method = str(event.get("method") or "GET")[:10]
+        path = str(event.get("path") or "/")[:300]
+        shown = _label(method, path, str(event.get("query") or ""))[len(method) + 1:]
+        if looks_secret(shown):
+            path = shown = "(hidden address)"
+        step = self.tracer._add(live.trace, {"f": live.frame["id"], "ev": "fetch", "line": live.line,
+                                             "method": method, "path": path, "shown": shown})
+        if step is not None:
+            live.trace.meta.setdefault("fetches", []).append(
+                {"n": step["n"], "method": method, "path": path, "at": event.get("at")})
+            self.sent[(source, event.get("key"))] = step
+
+    def _fetched(self, source, event):
+        step = self.sent.pop((source, event.get("key")), None)
+        if step is not None:
+            step["status"] = event.get("status")
+
     def _call(self, source, event):
         trace = self.traces.get((source, event.get("tr")), self.tracer.main)
         rel = self.tracer.relpath(event.get("file"))
@@ -163,7 +203,8 @@ class Assembler:
             parent = None
         record = {
             "id": len(trace.frames),
-            "name": rel.rsplit("/", 1)[-1] + " (file)" if module else event.get("fn") or "(anonymous)",
+            "name": (event.get("as") or rel.rsplit("/", 1)[-1] + " (file)") if module
+                    else event.get("fn") or "(anonymous)",
             "file": rel,
             "key": key,
             "line": first,

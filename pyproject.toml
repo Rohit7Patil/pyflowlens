@@ -38,7 +38,8 @@ packages = ["pyflowlens", "pyflowlens.static", "pyflowlens.languages", "pyflowle
 
 [tool.setuptools.package-data]
 pyflowlens = ["static/*", "languages/node/*.cjs", "languages/node/*.mjs",
-    "languages/node/vendor/*", "languages/ruby/*.rb", "languages/php/*.php", "languages/java/*.java"]
+    "languages/node/vendor/*", "languages/ruby/*.rb", "languages/php/*.php", "languages/java/*.java",
+    "languages/browser/*.js", "languages/browser/*.cjs"]
 
 [tool.setuptools.dynamic]
 version = { attr = "pyflowlens.__version__" }

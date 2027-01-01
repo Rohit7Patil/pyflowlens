@@ -5,6 +5,7 @@ const DATA = window.PYFLOWLENS_DATA || null;
 const S = {
   session: null, traceId: null, trace: null, files: {}, unit: "line",
   chunks: [], pos: 0, timer: null, colors: new Map(), seen: new Set(),
+  links: { byStep: new Map(), byRequest: new Map() },
 };
 const $ = (id) => document.getElementById(id);
 
@@ -46,24 +47,65 @@ async function get(url) {
 
 // ---- loading -------------------------------------------------------------
 
+// Which server walkthrough answered each request that the browser sent: the same
+// method and address, starting right after it was sent.
+function linkUp(traces) {
+  const requests = traces.filter((t) => t.kind === "request").sort((a, b) => a.started - b.started);
+  const sent = traces.filter((t) => t.kind === "browser")
+    .flatMap((t) => (t.fetches || []).map((f) => ({ ...f, tr: t.id, label: t.label })))
+    .sort((a, b) => a.at - b.at);
+  const byStep = new Map(), byRequest = new Map(), used = new Set();
+  for (const one of sent) {
+    const path = (request) => request.label.slice(request.label.indexOf(" ") + 1).split("?")[0];
+    const fits = (request, exact) => !used.has(request.id) && request.label.startsWith(one.method + " ") &&
+      request.started > one.at - 1000 && request.started < one.at + 20000 &&
+      // A development server may pass "/api/items" on to the backend as "/items".
+      (exact ? path(request) === one.path : path(request) !== "/" && one.path.endsWith(path(request)));
+    const found = requests.find((r) => fits(r, true)) || requests.find((r) => fits(r, false));
+    if (!found) continue;
+    used.add(found.id);
+    byStep.set(`${one.tr}:${one.n}`, found.id);
+    byRequest.set(found.id, one);
+  }
+  return { byStep, byRequest };
+}
+
+const walkthrough = (t) => t.kind === "request" || t.kind === "browser";
+
 async function refresh() {
   const session = DATA ? DATA.session : await get("/api/session");
   if (S.session && S.session.run !== session.run) return location.reload();
+  // In the order things happened: a click before the request that it sends.
+  session.traces.sort((a, b) => a.started - b.started);
   S.session = session;
   $("project").textContent = session.project;
   const traces = session.traces;
   $("empty").hidden = traces.length > 0;
 
   let wanted = traces.find((t) => t.id === S.traceId);
-  const requests = traces.filter((t) => t.kind === "request");
-  if (!wanted && traces.length) wanted = requests[0] || traces[0];
-  // Move from the startup recording to the first real request by itself.
-  if (wanted && wanted.kind !== "request" && requests.length && !S.touched) wanted = requests[0];
+  const walks = traces.filter(walkthrough);
+  if (!wanted && traces.length) wanted = walks[0] || traces[0];
+  // Move from the startup recording to the first real request or action by itself.
+  if (wanted && !walkthrough(wanted) && walks.length && !S.touched) wanted = walks[0];
 
+  const linked = JSON.stringify(linksFrom(S.traceId));
+  S.links = linkUp(traces);
   if (wanted && (wanted.id !== S.traceId || wanted.steps !== S.trace.stepList.length || wanted.done !== S.trace.done)) {
     await select(wanted.id, wanted.id === S.traceId);
+  } else if (S.trace && linked !== JSON.stringify(linksFrom(S.traceId))) {
+    render();                   // the other side of a link has just arrived
   }
   drawTraceList();
+}
+
+const linksFrom = (id) => [S.links.byRequest.get(id),
+  [...S.links.byStep].filter(([key]) => key.startsWith(id + ":"))];
+
+// Open another walkthrough at a particular step.
+async function follow(id, step) {
+  S.touched = true;
+  await select(id);
+  if (step !== undefined) jump(step);
 }
 
 async function select(id, keepPosition) {
@@ -94,12 +136,13 @@ function drawTraceList() {
   S.listDrawn = signature;
   $("traces").replaceChildren(...S.session.traces.map((t) => {
     const failed = t.status >= 400;
-    const fresh = t.kind === "request" && !S.seen.has(t.id) && S.traceId !== null;
+    const fresh = walkthrough(t) && !S.seen.has(t.id) && S.traceId !== null;
     return el("button", {
       class: (failed ? "fail " : "") + (fresh ? "fresh" : ""),
       "aria-pressed": String(t.id === S.traceId),
       onclick: () => { S.touched = true; select(t.id); },
-    }, t.label, el("span", { class: "status" }, t.status ? String(t.status) : t.done || t.label === "Startup" ? "" : "running"));
+    }, t.label, el("span", { class: "status" },
+      t.status ? String(t.status) : t.done || t.label === "Startup" || t.kind === "browser" ? "" : "running"));
   }));
 }
 
@@ -204,6 +247,7 @@ function sentence(i) {
     let text = `Enters \`${shortName(frame)}\` in ${frame.file}`;
     if (parent) text += `, called from line ${frame.at} of ${parent.file}`;
     else if (S.trace.kind === "request") text = `The request reaches \`${shortName(frame)}\` in ${frame.file}`;
+    else if (S.trace.kind === "browser" && frame.key !== "module") text = `The browser calls \`${shortName(frame)}\` in ${frame.file}`;
     return text + (args && frame.key !== "module" ? `, with ${args}.` : ".");
   }
   if (step.ev === "return") return frame.key === "module" ? `Finished running ${frame.file}.`
@@ -223,6 +267,10 @@ function sentence(i) {
     return `Hands ${given} to the caller and pauses here.`;
   }
   if (step.ev === "resume") return "Carries on from where it paused.";
+  if (step.ev === "fetch") {
+    const answer = step.status ? `, which answers with ${step.status}` : step.status === 0 ? ", but no answer comes back" : "";
+    return `Sends \`${step.method} ${step.shown}\` to the server${answer}.`;
+  }
 
   let text = (note ? note.text : "Runs this line") + ".";
   const went = entered(i, note);
@@ -365,10 +413,12 @@ const route = { step: 20, x: (i) => 16 + (i + 0.5) * route.step, y: null };
 function drawRoute() {
   const t = S.trace, steps = t.stepList;
   const request = t.kind === "request";
-  const rows = (request ? ["browser"] : []).concat([...new Set(t.frames.map((f) => f.file))]);
+  const server = t.kind === "browser" && steps.some((s) => s.ev === "fetch");
+  const outside = { browser: "your frontend", server: "your server" };
+  const rows = (request ? ["browser"] : []).concat([...new Set(t.frames.map((f) => f.file))], server ? ["server"] : []);
   $("route-labels").replaceChildren(...rows.map((file) => el("div", {
-    style: `color:${file === "browser" ? "var(--soft)" : color(file)}`, title: file,
-  }, "\u200e" + (file === "browser" ? "your frontend" : file))));
+    style: `color:${outside[file] ? "var(--soft)" : color(file)}`, title: outside[file] || file,
+  }, "\u200e" + (outside[file] || file))));
 
   const room = $("route-scroll").clientWidth || 800;
   route.step = Math.max(11, Math.min(56, (room - 60) / Math.max(steps.length, 1)));
@@ -381,7 +431,7 @@ function drawRoute() {
   picture.append(svg("rect", { id: "band", y: 0, height, fill: "var(--mark)", opacity: 0.28 }));
   rows.forEach((file) => picture.append(svg("line", { x1: 0, x2: width, y1: route.y(file), y2: route.y(file), stroke: "var(--rule)" })));
 
-  const points = steps.map((s, i) => [route.x(i), route.y(frameOf(s).file), color(frameOf(s).file)]);
+  const points = steps.map((s, i) => [route.x(i), route.y(s.ev === "fetch" ? "server" : frameOf(s).file), color(frameOf(s).file)]);
   if (request && points.length) {
     points.unshift([4, route.y("browser"), points[0][2]]);
     if (t.done) points.push([width - 6, route.y("browser"), points[points.length - 1][2]]);
@@ -508,6 +558,15 @@ function drawStory(frame, chunk, before, after) {
   const steps = S.trace.stepList, step = steps[chunk.end];
   const parts = [el("div", { class: "where", style: `--c:${color(frame.file)}` }, `${frame.file}, line ${step.line}, in ${shortName(frame)}`)];
   const info = fnInfo(frame);
+  const from = S.links.byRequest.get(S.traceId);
+  if (from) {
+    parts.push(el("button", { class: "jump", onclick: () => follow(from.tr, from.n) }, `Sent by: ${from.label}`));
+  }
+  const request = steps.slice(chunk.start, chunk.end + 1)
+    .map((s) => S.links.byStep.get(`${S.traceId}:${s.n}`)).find((id) => id !== undefined);
+  if (request !== undefined) {
+    parts.push(el("button", { class: "jump", onclick: () => follow(request) }, "See what the server did"));
+  }
   if (S.unit === "line") {
     parts.push(P("lead", sentence(chunk.end)));
     if (step.ev === "call" && info.doc) parts.push(P("doc", info.doc));
@@ -586,7 +645,7 @@ function render() {
   band.setAttribute("x", route.x(chunk.start) - route.step / 2);
   band.setAttribute("width", route.step * (chunk.end - chunk.start + 1));
   marker.setAttribute("cx", route.x(chunk.end));
-  marker.setAttribute("cy", route.y(frame.file));
+  marker.setAttribute("cy", route.y(step.ev === "fetch" && S.trace.kind === "browser" ? "server" : frame.file));
   const scroll = $("route-scroll"), x = route.x(chunk.end);
   if (x < scroll.scrollLeft + 40 || x > scroll.scrollLeft + scroll.clientWidth - 40) scroll.scrollLeft = x - scroll.clientWidth / 2;
 }

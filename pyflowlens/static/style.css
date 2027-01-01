@@ -79,6 +79,7 @@ aside { padding: 14px 16px; min-width: 0; }
 #story ul.changes { list-style: none; padding-left: 0; }
 #story ul.changes li { border-left: 3px solid var(--changed-ink); background: var(--changed); padding: 1px 10px; margin-bottom: 3px; width: fit-content; max-width: 100%; }
 #story .error { color: var(--bad); font-weight: 700; }
+#story .jump { display: block; margin: 0 0 8px; border-color: var(--f0); color: var(--f0); font-weight: 600; text-align: left; }
 
 #sections { position: relative; display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 10px 20px; list-style-position: inside; border-bottom: 1px solid var(--rule); }
 #sections:empty { display: none; }

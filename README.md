@@ -1,7 +1,8 @@
 # pyflowlens
 
 Watch your project run, one step at a time, across all its files. Works with
-Python, JavaScript, TypeScript, PHP, Ruby, Java, C, C++, Rust and Go.
+Python, JavaScript and TypeScript (on the server and in the browser), PHP, Ruby,
+Java, C, C++, Rust and Go.
 
 Start your program through pyflowlens, use it as usual, then step through what
 happened in your browser: which file and function ran, which variables changed,
@@ -73,11 +74,42 @@ Put `pyflowlens run` in front of your command, or give it source files.
 - **Windows and macOS:** C, C++, Rust and Go are not supported there. On Windows,
   use WSL. In a Docker container, GDB needs `--cap-add=SYS_PTRACE`.
 
-### Full-stack projects
+## Record what runs in the browser
 
-Start the backend with pyflowlens and the frontend as you always do. Use your app
-in the browser. With a Python, Node or PHP backend, each API call appears at the top
-of the viewer as its own walkthrough.
+For the JavaScript your app runs in the browser, pyflowlens opens the app in its
+own Chrome or Edge window. Use the app there: each page load, click and form
+submission becomes its own walkthrough. Run it from your project folder.
+
+| What to record | Type |
+|---|---|
+| The frontend of an app that is already running | `pyflowlens browser localhost:5173` |
+| Frontend and backend together | `pyflowlens run --browser localhost:5000 flask --app app run` |
+| A Python API, with the frontend already running | `pyflowlens run --browser localhost:5173 uvicorn main:app` |
+
+Give the address you would normally open. With the second and third forms, and a
+Python, Node or PHP backend, a click's walkthrough has a **See what the server
+did** button, and the request it sent has a **Sent by** button to go back.
+
+- **Needs** Node 18 or newer, and Google Chrome or Microsoft Edge. To use another
+  Chromium-based browser, set `PYFLOWLENS_BROWSER` to its path. Firefox and
+  Safari are not supported.
+- **Tried with** plain JavaScript, React and Vue on Vite (also with TypeScript),
+  and webpack. Next.js, Angular and Svelte have not been tried.
+- **Source maps:** bundled code is shown as you wrote it only if the build has
+  source maps. Vite's development server does. For webpack, set
+  `devtool: "eval-source-map"` if yours does not.
+- **The window uses a new, empty profile**, separate from your normal browser, so
+  you may have to log in again. The profile is deleted when you close the window.
+- **Use that window for your app only.** To change your scripts, pyflowlens turns
+  off the cache, service workers and Content Security Policy in it.
+- **Not recorded:** web workers, and anything your project's files did not write.
+- **React StrictMode** runs each component twice in development. You will see both.
+
+### Full-stack projects without the browser window
+
+Start the backend with pyflowlens and the frontend as you always do, and use your
+app in any browser. With a Python, Node or PHP backend, each API call appears at
+the top of the viewer as its own walkthrough.
 
 ### Try the example
 
@@ -104,8 +136,8 @@ then click the shop's buttons.
 
 ## Limits
 
-- **Code running in a browser is not traced.** JavaScript and TypeScript are
-  recorded when Node runs them.
+- **The browser is recorded only** with `pyflowlens browser` or `--browser`, in
+  the window that it opens.
 - **Python is the most complete.** For other languages, the notes and sections
   are read from the shape of the code, so they are simpler, and code laid out
   unusually may be split oddly. Some values can't be shown, such as most Rust
@@ -129,6 +161,8 @@ then click the shop's buttons.
 
 - The viewer listens on `127.0.0.1` only. It has no password, so on a computer
   shared with other users they could read it while it runs.
+- The recording window talks to pyflowlens over a private pipe, not a network
+  port. What you type into a field is never used as a walkthrough's name.
 - Values are hidden when their name (`password`, `token`, `api_key` and the like)
   or their shape (access tokens, private keys, passwords inside database URLs)
   looks secret. **This will not catch everything.** Secrets typed into your
@@ -146,10 +180,14 @@ Please report security problems privately, through the repository's
     pip install -e ".[test]"
     pytest
 
+Tests for a language are skipped if its tools are not installed. The browser
+tests need Chrome or Edge, and Node 22.
+
 | File | Does |
 |---|---|
 | `pyflowlens/tracer.py` | Records Python calls, lines and variable changes |
 | `pyflowlens/languages/` | Recorders for the other languages |
+| `pyflowlens/languages/browser/` | Records the JavaScript in the browser |
 | `pyflowlens/serialize.py` | Snapshots values without running your code |
 | `pyflowlens/analyze.py` | Splits functions into sections and writes the notes |
 | `pyflowlens/web.py` | Separates web requests |

@@ -11,6 +11,7 @@ from . import __version__, languages, server, web
 from .tracer import Tracer
 
 USAGE = """usage: pyflowlens run [options] <your usual command or source file>
+       pyflowlens browser [options] <address of your app>
 
 options (put them BEFORE the program):
   --root DIR       project folder to record (default: current folder)
@@ -19,6 +20,8 @@ options (put them BEFORE the program):
   --export FILE    also save everything recorded as one HTML file
   --no-serve       do not start the viewer (use with --export)
   --open           open the viewer in your browser
+  --browser URL    also record the JavaScript your app runs in the browser;
+                   a Chrome or Edge window opens on URL
 
 examples:
   pyflowlens run main.py
@@ -31,6 +34,9 @@ examples:
   pyflowlens run php -S localhost:8000 -t public      (or php artisan serve)
   pyflowlens run Main.java
   pyflowlens run main.c               (also .cpp, .rs, .go)
+
+  pyflowlens browser localhost:5173                          (the frontend only)
+  pyflowlens run --browser localhost:5173 uvicorn main:app   (frontend and backend)
 """
 
 
@@ -38,13 +44,13 @@ def parse(argv):
     if argv[:1] == ["--version"]:
         print(f"pyflowlens {__version__}")
         raise SystemExit(0)
-    if argv[:1] in (["-h"], ["--help"]) or argv[:2] == ["run", "--help"]:
+    if argv[:1] in (["-h"], ["--help"]) or argv[:2] in (["run", "--help"], ["browser", "--help"]):
         print(USAGE)
         raise SystemExit(0)
-    if not argv or argv[0] != "run":
+    if not argv or argv[0] not in ("run", "browser"):
         raise SystemExit(USAGE)
     options = {"root": ".", "port": 8765, "max_steps": 4000, "export": None,
-               "serve": True, "open": False}
+               "serve": True, "open": False, "browser": None}
     rest = argv[1:]
     while rest and rest[0].startswith("--"):
         flag = rest.pop(0)
@@ -52,7 +58,7 @@ def parse(argv):
             options["serve"] = False
         elif flag == "--open":
             options["open"] = True
-        elif flag in ("--root", "--port", "--max-steps", "--export") and rest:
+        elif flag in ("--root", "--port", "--max-steps", "--export", "--browser") and rest:
             key = flag[2:].replace("-", "_")
             value = rest.pop(0)
             if key in ("port", "max_steps"):
@@ -62,6 +68,11 @@ def parse(argv):
             options[key] = value
         else:
             raise SystemExit(USAGE)
+    if argv[0] == "browser":
+        if len(rest) != 1:
+            raise SystemExit(USAGE)
+        options["browser"] = rest[0]
+        return options, "browser", False, None, []
     module = False
     if rest and rest[0] in ("python", "python3", "py"):
         rest.pop(0)             # "pyflowlens run python main.py" means the same thing
@@ -122,7 +133,7 @@ def main(argv=None):
             sys.path.insert(0, os.path.dirname(os.path.abspath(target)))
         frameworks = web.install(tracer)
 
-    url = None
+    browser = url = None
     if options["serve"]:
         _, url = server.start(tracer, options["port"])
         print(f"pyflowlens: viewer at {url}", file=sys.stderr)
@@ -132,13 +143,28 @@ def main(argv=None):
         print(f"pyflowlens: each request is recorded separately ({', '.join(frameworks)})",
               file=sys.stderr)
 
-    if language == "python":
-        exit_code = run_python(tracer, is_module, target, args)
-    else:
-        try:
-            exit_code = languages.run(tracer, language, args)
-        finally:
-            tracer.finish(tracer.main)
+    if options["browser"]:
+        from .languages.browser import Browser
+        browser = Browser(tracer, options["browser"])
+    try:
+        if language == "python":
+            exit_code = run_python(tracer, is_module, target, args)
+        elif language == "browser":
+            exit_code = 0
+            browser.wait()
+            exit_code = browser.process.poll() or 0
+        else:
+            try:
+                exit_code = languages.run(tracer, language, args)
+            finally:
+                tracer.finish(tracer.main)
+        if browser and browser.running() and language != "browser":
+            print("pyflowlens: program finished. Close the browser window when you are done.",
+                  file=sys.stderr)
+            browser.wait()
+    finally:
+        if browser:
+            browser.close()
 
     if options["export"]:
         server.export_html(tracer, options["export"])

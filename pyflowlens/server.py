@@ -14,8 +14,8 @@ TYPES = {"index.html": "text/html", "app.js": "text/javascript", "style.css": "t
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 
 
-SOURCES = (".py", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".java", ".c", ".h", ".cpp", ".cc",
-           ".cxx", ".hpp", ".rs", ".go", ".rb", ".php")
+SOURCES = (".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".vue", ".svelte",
+           ".java", ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".rs", ".go", ".rb", ".php")
 NOT_SOURCE = SKIP_DIRS | {"target", "build", "dist", "vendor", "coverage"}
 
 
