@@ -94,6 +94,8 @@ def follow(command, env, cwd=None):
         signal.signal(signal.SIGTERM, previous)
     if stopped:
         raise SystemExit(128 + signal.SIGTERM)
+    if sys.platform == "win32" and code >= 1 << 31:
+        code -= 1 << 32     # a crash, such as 0xE0434352: sys.exit only passes it on as negative
     return code
 
 
