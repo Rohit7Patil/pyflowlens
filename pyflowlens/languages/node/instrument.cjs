@@ -376,4 +376,47 @@ function safeInstrument(source, filename, sourceType, options) {
   }
 }
 
-module.exports = { instrument: safeInstrument, shouldRecord, within, parse };
+// Runs something of Node's that warns about itself. The program did not ask for it.
+function quietly(call) {
+  const emit = process.emitWarning;
+  process.emitWarning = () => {};
+  try { return call(); }
+  finally { process.emitWarning = emit; }
+}
+
+// Node's own stripping blanks the types out, so lines and columns stay where they were.
+const stripTypes = (source) => quietly(() => require("module").stripTypeScriptTypes(source));
+
+const parses = (source, sourceType) => {
+  try { parse(source, sourceType); return true; } catch { return false; }
+};
+const alreadyDone = (source) => source.includes("__pf=globalThis.__pyfl.");
+// Whether Node can run it as CommonJS, which unlike parse() has no await at the top.
+const isCommonJS = (source) => {
+  try {
+    acorn.parse(source, { ecmaVersion: "latest", sourceType: "script", allowReturnOutsideFunction: true, allowHashBang: true });
+    return true;
+  } catch { return false; }
+};
+
+// For a file Node is compiling through require(): what to compile instead, or null to leave it alone.
+function instrumentRequired(content, filename, format) {
+  const typed = typeof format === "string" && format.includes("typescript");
+  let source = content;
+  if (typed) {
+    try { source = stripTypes(content); } catch { return null; }    // Node will report what is wrong
+  }
+  let module = format === "module" || format === "module-typescript";
+  // Without "type" in package.json, import, export or a top-level await make it an ES module.
+  if (!module && (format === undefined || format === "typescript")) {
+    module = !isCommonJS(source) && parses(source, "module");
+  }
+  const out = safeInstrument(source, filename, module ? "module" : "script");
+  if (out === source) return null;
+  const plain = module ? "module" : !typed ? format : format === "commonjs-typescript" ? "commonjs" : undefined;
+  return { content: out, format: plain };
+}
+
+module.exports = {
+  instrument: safeInstrument, instrumentRequired, stripTypes, quietly, alreadyDone, shouldRecord, within, parse,
+};

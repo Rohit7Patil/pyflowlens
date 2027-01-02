@@ -7,7 +7,7 @@ if (isMainThread && process.env.PYFLOWLENS_EVENTS && !globalThis.__pyfl) {
   const Module = require("module");
   const { pathToFileURL } = require("url");
   const path = require("path");
-  const { instrument, shouldRecord } = require("./instrument.cjs");
+  const { instrumentRequired, quietly, shouldRecord } = require("./instrument.cjs");
 
   let runtime;
   // Created on first use, so tools like npm leave no empty recordings.
@@ -22,14 +22,15 @@ if (isMainThread && process.env.PYFLOWLENS_EVENTS && !globalThis.__pyfl) {
   };
 
   const compile = Module.prototype._compile;
-  Module.prototype._compile = function (content, filename, ...rest) {
+  Module.prototype._compile = function (content, filename, format, ...rest) {
     if (shouldRecord(filename)) {
       get();
-      content = instrument(content, filename, "script");
+      const changed = instrumentRequired(content, filename, format);
+      if (changed) ({ content, format } = changed);
     }
-    return compile.call(this, content, filename, ...rest);
+    return compile.call(this, content, filename, format, ...rest);
   };
 
   // ES modules (import/export) take a separate route.
-  if (Module.register) Module.register(pathToFileURL(path.join(__dirname, "esm-loader.mjs")));
+  if (Module.register) quietly(() => Module.register(pathToFileURL(path.join(__dirname, "esm-loader.mjs"))));
 }

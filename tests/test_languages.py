@@ -71,7 +71,9 @@ def record(tmp_path, files, *command, code=0):
     html = (tmp_path / "out.html").read_text(encoding="utf-8")
     data = json.loads(re.search(r"window\.PYFLOWLENS_DATA=(.*?)</script>", html, re.S).group(1))
     (trace,) = data["traces"].values()
-    return Recording(done.stdout, trace)
+    recording = Recording(done.stdout, trace)
+    recording.stderr = done.stderr
+    return recording
 
 
 class Recording:
@@ -560,3 +562,50 @@ def test_javascript_installed_on_another_windows_drive():
     helper = os.path.join(ROOT, "pyflowlens", "languages", "node", "instrument.cjs")
     done = subprocess.run(["node", "-e", script, helper], capture_output=True, text=True, timeout=60)
     assert json.loads(done.stdout) == [None, "src\\main.js", None, "..hidden.js"], done.stderr
+
+
+def layout(entry, **files):
+    """A small program that prints 42, written out as file names and contents."""
+    names = {key.replace("_dot_", "."): body for key, body in files.items()}
+    return pytest.param(entry, names, id=f"{entry} {'+'.join(sorted(names))}")
+
+
+TYPED = "(x: number): number"
+NODE_LAYOUTS = [
+    layout("main.ts", main_dot_ts=f"const double = {TYPED} => x * 2;\nconsole.log(double(21));\n"),
+    layout("main.ts", main_dot_ts='import { f } from "./lib.ts";\nconsole.log(f(21));\n',
+           lib_dot_ts=f"export function f{TYPED} {{\n  return x * 2;\n}}\n"),
+    layout("main.ts", package_dot_json='{"type": "commonjs"}',
+           main_dot_ts='const { f } = require("./lib.ts");\nconsole.log(f(21));\n',
+           lib_dot_ts=f"function f{TYPED} {{\n  return x * 2;\n}}\nmodule.exports = {{ f }};\n"),
+    layout("main.cts", main_dot_cts='const { f } = require("./lib.cts");\nconsole.log(f(21));\n',
+           lib_dot_cts=f"function f{TYPED} {{\n  return x * 2;\n}}\nmodule.exports = {{ f }};\n"),
+    layout("main.js", main_dot_js='import { f } from "./lib.js";\nconsole.log(f(21));\n',
+           lib_dot_js="export function f(x) {\n  return x * 2;\n}\n"),
+    layout("main.js", main_dot_js='const { f } = require("./lib.mjs");\nconsole.log(f(21));\n',
+           lib_dot_mjs="export function f(x) {\n  return x * 2;\n}\n"),
+    layout("main.js", main_dot_js='const { f } = require("./lib.ts");\nconsole.log(f(21));\n',
+           lib_dot_ts=f"export function f{TYPED} {{\n  return x * 2;\n}}\n"),
+    layout("main.js", main_dot_js="const f = (x) => x * 2;\n"
+           "await new Promise((done) => setTimeout(done, 5));\nconsole.log(f(21));\n"),
+]
+
+
+def node_version():
+    done = subprocess.run(["node", "--version"], capture_output=True, text=True)
+    return tuple(int(n) for n in done.stdout.strip().lstrip("v").split("."))
+
+
+@needs("node")
+@pytest.mark.parametrize("entry, files", NODE_LAYOUTS)
+def test_every_way_node_loads_a_file(tmp_path, entry, files):
+    if any(name.endswith("ts") for name in files) and node_version() < (22, 18):
+        pytest.skip("this Node cannot run TypeScript by itself")
+    run = record(tmp_path, files, "node", entry)
+    assert run.output == "42\n"
+    assert run.files == set(files) - {"package.json"}
+    # Node must not say anything it would not have said anyway.
+    plain = subprocess.run(["node", entry], cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    unnumbered = lambda text: re.sub(r"\(node:\d+\)", "", text)
+    ours = [line for line in unnumbered(run.stderr).splitlines() if not line.startswith("pyflowlens: saved")]
+    assert ours == unnumbered(plain.stderr).splitlines()
