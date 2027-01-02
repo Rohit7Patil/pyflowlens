@@ -96,10 +96,12 @@ submission becomes its own walkthrough. Run it from your project folder.
 | The frontend of an app that is already running | `pyflowlens browser localhost:5173` |
 | Frontend and backend together | `pyflowlens run --browser localhost:5000 flask --app app run` |
 | A Python API, with the frontend already running | `pyflowlens run --browser localhost:5173 uvicorn main:app` |
+| A C# web app and its pages | `pyflowlens run --browser localhost:5000 dotnet run` |
 
-Give the address you would normally open. With the second and third forms, and a
-Python, Node or PHP backend, a click's walkthrough has a **See what the server
-did** button, and the request it sent has a **Sent by** button to go back.
+Give the address you would normally open. When the backend is recorded too (the
+`run --browser` forms) and is Python, Node, PHP or ASP.NET Core, a click's
+walkthrough has a **See what the server did** button, and the request it sent has
+a **Sent by** button to go back.
 
 - **Needs** Node 18 or newer, and Google Chrome or Microsoft Edge. To use another
   Chromium-based browser, set `PYFLOWLENS_BROWSER` to its path. Firefox and
@@ -119,7 +121,7 @@ did** button, and the request it sent has a **Sent by** button to go back.
 ### Full-stack projects without the browser window
 
 Start the backend with pyflowlens and the frontend as you always do, and use your
-app in any browser. With a Python, Node or PHP backend, each API call appears at
+app in any browser. With a Python, Node, PHP or ASP.NET Core backend, each API call appears at
 the top of the viewer as its own walkthrough.
 
 ### Try the example

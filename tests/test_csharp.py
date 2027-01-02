@@ -11,7 +11,8 @@ import urllib.request
 
 import pytest
 
-from test_languages import ROOT, free_port, needs, record, stop_with_children
+from test_browser import labelled, needs_browser, record as record_browser, steps_of
+from test_languages import ROOT, free_port, record, stop_with_children
 
 from pyflowlens import languages
 from pyflowlens.languages import outline
@@ -280,6 +281,46 @@ def test_csharp_web_server_records_each_request(tmp_path):
         assert all(set(t["files"]) == {"Program.cs", "Greeter.cs"} for t in done), done
     finally:
         stop_with_children(process)
+
+
+@needs_dotnet
+@needs_browser
+def test_a_click_is_followed_into_csharp(tmp_path):
+    write(tmp_path, {
+        "web.csproj": project("Microsoft.NET.Sdk.Web"),
+        "Program.cs": """
+            var app = WebApplication.CreateBuilder(args).Build();
+            app.UseDefaultFiles();
+            app.UseStaticFiles();
+            app.MapPost("/api/pay", () =>
+            {
+                var total = 3 + 5;
+                return Results.Ok(new { total });
+            });
+            app.MapPost("/quit", (IHostApplicationLifetime host) => host.StopApplication());
+            app.Run();
+        """,
+        "wwwroot/index.html": '<button id="pay">Pay</button><script src="app.js"></script>\n',
+        "wwwroot/app.js": """
+            async function pay() {
+              await fetch("/api/pay", { method: "POST" });
+            }
+            document.getElementById("pay").addEventListener("click", pay);
+        """,
+    })
+    port = free_port()
+    os.environ["ASPNETCORE_URLS"] = f"http://127.0.0.1:{port}"
+    try:
+        traces, _, _ = record_browser(tmp_path, f"http://127.0.0.1:{port}/", [
+            "click:#pay", "eval:fetch('/quit', {method: 'POST'}).then(r => r.status)", "close"],
+            command=["dotnet", "run"])
+    finally:
+        del os.environ["ASPNETCORE_URLS"]
+    (click,) = labelled(traces, "Click button “Pay”")
+    (served,) = labelled(traces, "POST /api/pay")
+    assert [(f["method"], f["path"]) for f in click["fetches"]] == [("POST", "/api/pay")]
+    assert click["started"] <= served["started"] <= click["started"] + 20000
+    assert steps_of(click, "pay") and served["files"] == ["Program.cs"]
 
 
 @needs_dotnet
