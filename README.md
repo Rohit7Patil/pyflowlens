@@ -15,13 +15,30 @@ and a plain-English note for each step.
 Recording and viewing both happen on your own computer. pyflowlens sends nothing
 anywhere and has no dependencies.
 
+## Supported languages
+
+| Language | You need | Runs on | Web apps |
+|---|---|---|---|
+| Python | Python 3.11 or newer | Linux, Windows, macOS | Each request separately (Flask, FastAPI, Django) |
+| JavaScript | Node 22 or newer | Linux, Windows, macOS | Each request separately |
+| TypeScript | Node 22.18 or newer | Linux, Windows, macOS | Each request separately |
+| JavaScript and TypeScript in the browser | Chrome or Edge, Node 18 or newer | Linux, Windows, macOS | Each click or other action separately |
+| C# | .NET SDK 8 or newer | Linux, Windows, macOS | Each request separately (ASP.NET Core) |
+| PHP | PHP 8.0 or newer | Linux, Windows, macOS | Each request separately (built-in server, `artisan serve`) |
+| Ruby | Ruby 3 | Linux, Windows, macOS | One long run |
+| Java | JDK 17 or newer | Linux, Windows, macOS | One long run |
+| C and C++ | gcc or g++, GDB | Linux (WSL on Windows) | One long run |
+| Rust | rustc or cargo, GDB | Linux (WSL on Windows) | One long run |
+| Go | Go, GDB | Linux (WSL on Windows) | One long run |
+
+pyflowlens itself needs Python 3.11 or newer for every language. Other
+languages, such as Kotlin, Swift and Dart, are not supported yet.
+
 ## Install
 
-pyflowlens itself needs Python 3.11 or newer, whatever language your project is
-in. For a Python project, install it with the project's virtual environment
-active:
-
     pip install pyflowlens
+
+For a Python project, run that with the project's virtual environment active.
 
 ## Run a Python project
 
@@ -45,20 +62,18 @@ Options go **before** your command: `--root DIR`, `--port N`, `--max-steps N`,
 
 Put `pyflowlens run` in front of your command, or give it source files.
 
-| Language | Needs | Examples |
-|---|---|---|
-| JavaScript | Node 22 or newer | `pyflowlens run node server.js`, `pyflowlens run npm start` |
-| TypeScript | Node 22.18 or newer | `pyflowlens run server.ts` |
-| C# | .NET SDK 8 or newer | `pyflowlens run dotnet run`, `pyflowlens run dotnet test`, `pyflowlens run app.cs` (SDK 10) |
-| PHP | PHP 8.0 or newer | `pyflowlens run index.php`, `pyflowlens run php artisan serve` |
-| Ruby | Ruby 3 | `pyflowlens run app.rb` |
-| Java | JDK 17 or newer | `pyflowlens run Main.java`, `pyflowlens run java -jar app.jar` |
-| C, C++ | gcc or g++, GDB, Linux | `pyflowlens run main.c util.c`, `pyflowlens run ./myprogram` |
-| Rust | rustc or cargo, GDB, Linux | `pyflowlens run main.rs`, `pyflowlens run cargo run` |
-| Go | Go, GDB, Linux | `pyflowlens run main.go`, `pyflowlens run go run .` |
+| Language | Examples |
+|---|---|
+| JavaScript | `pyflowlens run node server.js`, `pyflowlens run npm start` |
+| TypeScript | `pyflowlens run server.ts` |
+| C# | `pyflowlens run dotnet run`, `pyflowlens run dotnet test`, `pyflowlens run app.cs` (SDK 10) |
+| PHP | `pyflowlens run index.php`, `pyflowlens run php artisan serve` |
+| Ruby | `pyflowlens run app.rb` |
+| Java | `pyflowlens run Main.java`, `pyflowlens run java -jar app.jar` |
+| C, C++ | `pyflowlens run main.c util.c`, `pyflowlens run ./myprogram` |
+| Rust | `pyflowlens run main.rs`, `pyflowlens run cargo run` |
+| Go | `pyflowlens run main.go`, `pyflowlens run go run .` |
 
-- **Web servers:** Python, Node, PHP and ASP.NET Core show each request
-  separately. In the other languages a server appears as one long run.
 - **C#** is recorded by building your project with copies of its files that
   report what runs. The build goes to a temporary folder, so your `bin` and `obj`
   stay as they are, and your project files are not changed. Warnings are not

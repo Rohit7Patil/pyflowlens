@@ -224,6 +224,23 @@ def test_csharp_single_file(tmp_path):
     assert run.returned("Square") == ["49"]
 
 
+@pytest.mark.skipif(SDK < 10, reason="running one .cs file needs the .NET SDK 10")
+def test_csharp_single_file_as_it_is(tmp_path):
+    """With nothing switched off: such an app is set up for ahead-of-time compiling."""
+    files = {"app.cs": """
+        var total = Add(2, 3);
+        Console.WriteLine(total);
+        static int Add(int a, int b) => a + b;
+    """}
+    write(tmp_path, files)
+    plain = plainly(tmp_path, "dotnet", "run", "app.cs")
+    if plain.returncode:
+        pytest.skip("the compiler packages could not be downloaded")
+    run = record(tmp_path, files, "app.cs")
+    assert run.output == plain.stdout
+    assert run.returned("Add") == ["5"]
+
+
 @needs_dotnet
 def test_csharp_web_server_records_each_request(tmp_path):
     write(tmp_path, {
