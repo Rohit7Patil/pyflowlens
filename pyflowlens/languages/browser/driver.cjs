@@ -231,10 +231,16 @@ function listening() {
   });
 }
 
+// Gives the app two minutes to start. One attempt can itself take a few seconds.
 async function reachable() {
-  for (let attempt = 0; attempt < 240 && !closing; attempt++) {
+  const began = Date.now();
+  let told = false;
+  while (!closing && Date.now() - began < 120000) {
     if (await listening()) return true;
-    if (attempt === 10) say(`waiting for ${START} to answer …`);
+    if (!told && Date.now() - began > 5000) {
+      told = true;
+      say(`waiting for ${START} to answer …`);
+    }
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
   return false;

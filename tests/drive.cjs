@@ -7,7 +7,8 @@ const [port, address, ...actions] = process.argv.slice(2);
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function findPage() {
-  for (let attempt = 0; attempt < 150; attempt++) {
+  // As long as pyflowlens waits for the app to start, which can be slow on a Mac.
+  for (let attempt = 0; attempt < 750; attempt++) {
     try {
       const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
       const page = list.find((t) => t.type === "page" && t.url.startsWith(address));
