@@ -1,8 +1,8 @@
 # pyflowlens
 
 Watch your project run, one step at a time, across all its files. Works with
-Python, JavaScript and TypeScript (on the server and in the browser), PHP, Ruby,
-Java, C, C++, Rust and Go.
+Python, JavaScript and TypeScript (on the server and in the browser), C#, PHP,
+Ruby, Java, C, C++, Rust and Go.
 
 Start your program through pyflowlens, use it as usual, then step through what
 happened in your browser: which file and function ran, which variables changed,
@@ -49,6 +49,7 @@ Put `pyflowlens run` in front of your command, or give it source files.
 |---|---|---|
 | JavaScript | Node 22 or newer | `pyflowlens run node server.js`, `pyflowlens run npm start` |
 | TypeScript | Node 22.18 or newer | `pyflowlens run server.ts` |
+| C# | .NET SDK 8 or newer | `pyflowlens run dotnet run`, `pyflowlens run dotnet test`, `pyflowlens run app.cs` (SDK 10) |
 | PHP | PHP 8.0 or newer | `pyflowlens run index.php`, `pyflowlens run php artisan serve` |
 | Ruby | Ruby 3 | `pyflowlens run app.rb` |
 | Java | JDK 17 or newer | `pyflowlens run Main.java`, `pyflowlens run java -jar app.jar` |
@@ -56,8 +57,18 @@ Put `pyflowlens run` in front of your command, or give it source files.
 | Rust | rustc or cargo, GDB, Linux | `pyflowlens run main.rs`, `pyflowlens run cargo run` |
 | Go | Go, GDB, Linux | `pyflowlens run main.go`, `pyflowlens run go run .` |
 
-- **Web servers:** Python, Node and PHP show each request separately. In the
-  other languages a server appears as one long run.
+- **Web servers:** Python, Node, PHP and ASP.NET Core show each request
+  separately. In the other languages a server appears as one long run.
+- **C#** is recorded by building your project with copies of its files that
+  report what runs. The build goes to a temporary folder, so your `bin` and `obj`
+  stay as they are, and your project files are not changed. Warnings are not
+  treated as errors in that build. A file that would not compile with the
+  additions is left out, with a warning saying so. Use `dotnet run` or
+  `dotnet test`, not `--no-build`. .NET Framework projects that `dotnet run`
+  cannot start, and F# and Visual Basic, are not supported.
+- **C# values** are read from the fields of your own objects and from .NET's
+  collections. Your properties and methods are never called to read them, so a
+  computed property isn't shown, and a lazy query shows only its type.
 - **PHP web apps** are recorded on PHP's built-in server, for example
   `pyflowlens run php -S localhost:8000 -t public`, or with `php artisan serve`.
   Apache, PHP-FPM and containers you start yourself are not recorded. Start
@@ -144,6 +155,9 @@ then click the shop's buttons.
   enums and structs returned from a function.
 - **Only your project's files** are recorded. Calls into libraries run normally
   and you see their results.
+- **C# notices the recording in small ways:** code that reads its own stack
+  frames by position, or relies on how fast it runs, may behave differently.
+  Code inside expression trees (such as database queries) is not stepped through.
 - **PHP notices the recording in small ways:** stack traces have an extra entry,
   and the warning for a file that can't be opened (for example by `include` or
   `file_get_contents`) is worded differently.
@@ -169,6 +183,8 @@ then click the shop's buttons.
   source code, printed in error messages or placed in URL paths can still show.
 - For languages other than Python, values pass through a private temporary
   folder before secrets are hidden. It is deleted when pyflowlens stops.
+- Recording C# also keeps a small helper program, built from pyflowlens's own
+  source, in your cache folder (`~/.cache/pyflowlens`).
 - An exported report contains your source code and the values seen. Read it
   before you share it.
 
@@ -188,6 +204,7 @@ tests need Chrome or Edge, and Node 22.
 | `pyflowlens/tracer.py` | Records Python calls, lines and variable changes |
 | `pyflowlens/languages/` | Recorders for the other languages |
 | `pyflowlens/languages/browser/` | Records the JavaScript in the browser |
+| `pyflowlens/languages/csharp/` | Adds the recording to C# files as they are built |
 | `pyflowlens/serialize.py` | Snapshots values without running your code |
 | `pyflowlens/analyze.py` | Splits functions into sections and writes the notes |
 | `pyflowlens/web.py` | Separates web requests |

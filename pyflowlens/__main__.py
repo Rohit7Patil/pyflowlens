@@ -33,6 +33,7 @@ examples:
   pyflowlens run index.php
   pyflowlens run php -S localhost:8000 -t public      (or php artisan serve)
   pyflowlens run Main.java
+  pyflowlens run dotnet run                           (C#; also dotnet test)
   pyflowlens run main.c               (also .cpp, .rs, .go)
 
   pyflowlens browser localhost:5173                          (the frontend only)

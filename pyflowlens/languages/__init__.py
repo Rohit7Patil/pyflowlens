@@ -36,6 +36,8 @@ def detect(command):
         return "php", command
     if tool == "java":
         return "java", command[1:]
+    if tool == "dotnet":
+        return "csharp", command
     if tool in ("go", "cargo") and command[1:2] == ["run"]:
         return "native", command
     if os.path.isfile(first):
@@ -46,6 +48,8 @@ def detect(command):
             return "ruby", ["ruby", *command]
         if lower.endswith(".java"):
             return "java", command
+        if lower.endswith(".cs"):
+            return "csharp", command
         if lower.endswith(NATIVE_FILES):
             return "native", command
         if lower.endswith(".php"):
@@ -131,6 +135,9 @@ def run(tracer, language, command):
     if language == "java":
         from . import jvm
         return jvm.run(tracer, command, assembler)
+    if language == "csharp":
+        from . import csharp
+        return csharp.run(tracer, command, assembler)
     from . import native
     try:
         return native.run(tracer, command, assembler)

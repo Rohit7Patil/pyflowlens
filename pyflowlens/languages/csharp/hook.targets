@@ -1,0 +1,35 @@
+<!-- Imported into each project that `pyflowlens run dotnet ...` builds. Just before
+     compiling, it swaps the project's files for copies that report what runs.
+     The build goes to a temporary folder, so the project's bin and obj stay as they are. -->
+<Project>
+  <PropertyGroup>
+    <!-- The build is elsewhere, so keep the project's own output folders out of the sources. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);$(MSBuildProjectDirectory)/obj/**;$(MSBuildProjectDirectory)/bin/**</DefaultItemExcludes>
+  </PropertyGroup>
+  <Target Name="PyFlowLensRewrite" BeforeTargets="CoreCompile"
+          Condition="'$(MSBuildProjectExtension)' == '.csproj' And '$(PYFLOWLENS_CSHARP_TOOL)' != ''">
+    <PropertyGroup>
+      <PyFlowLensFolder>$([MSBuild]::EnsureTrailingSlash('$(IntermediateOutputPath)'))pyflowlens/</PyFlowLensFolder>
+    </PropertyGroup>
+    <ItemGroup>
+      <PyFlowLensRequest Include="project=$(MSBuildProjectFullPath)" />
+      <PyFlowLensRequest Include="assembly=$(AssemblyName)" />
+      <PyFlowLensRequest Include="lang=$(LangVersion)" />
+      <PyFlowLensRequest Include="nullable=$(Nullable)" />
+      <PyFlowLensRequest Include="output=$(OutputType)" />
+      <PyFlowLensRequest Include="define=$([MSBuild]::Escape('$(DefineConstants)'))" />
+      <PyFlowLensRequest Include="@(Compile->'compile=%(FullPath)')" />
+      <PyFlowLensRequest Include="@(ReferencePathWithRefAssemblies->'ref=%(FullPath)')" />
+    </ItemGroup>
+    <MakeDir Directories="$(PyFlowLensFolder)" />
+    <WriteLinesToFile File="$(PyFlowLensFolder)request.txt" Lines="@(PyFlowLensRequest)" Overwrite="true" />
+    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;$(PYFLOWLENS_CSHARP_TOOL)&quot; &quot;$(PyFlowLensFolder)request.txt&quot; &quot;$(PyFlowLensFolder)compile.txt&quot;" />
+    <ReadLinesFromFile File="$(PyFlowLensFolder)compile.txt">
+      <Output TaskParameter="Lines" ItemName="PyFlowLensCompile" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <Compile Remove="@(Compile)" />
+      <Compile Include="@(PyFlowLensCompile)" />
+    </ItemGroup>
+  </Target>
+</Project>

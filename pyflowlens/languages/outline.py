@@ -32,8 +32,10 @@ def indent(line):
 def strip_comments(lines, language):
     """Return (code without comments, comment text) for every line."""
     ruby, rust, php = language == "rb", language == "rs", language == "php"
+    csharp = language == "cs"
     code, comments = [], []
     block = False
+    raw = False                     # inside a C# """ string
     quote = None
     for line in lines:
         out, note, i = [], [], 0
@@ -48,11 +50,27 @@ def strip_comments(lines, language):
                     break
                 i, block = end + 2, False
                 continue
+            if raw:
+                end = line.find('"""', i)
+                if end < 0:
+                    break
+                out.append('"""')
+                i, raw = end + 3, False
+                continue
             if quote:
                 out.append(line[i:i + 2] if char == "\\" else char)
                 if char == quote:
                     quote = None
                 i += 2 if char == "\\" else 1
+                continue
+            if csharp and line.startswith('"""', i):
+                end = line.find('"""', i + 3)
+                if end < 0:
+                    out.append('"""')
+                    raw = True
+                    break
+                out.append(line[i:end + 3])
+                i = end + 3
                 continue
             if char in "\"`" or (char == "'" and (not rust or re.match(r"'(\\.|[^\\])'", line[i:]))):
                 quote = char
@@ -88,7 +106,7 @@ def condition(text, keyword):
 
 
 PRINTS = re.compile(r"^(console\.\w+|print|puts|printf|println!|eprintln!|System\.(out|err)\.print\w*|"
-                    r"fmt\.Print\w*)\b|^(std::)?(cout|cerr|clog)\s*<<")
+                    r"fmt\.Print\w*|Console\.(Error\.)?Write(Line)?)\b|^(std::)?(cout|cerr|clog)\s*<<")
 
 
 def idiom(s):
@@ -144,10 +162,102 @@ def idiom(s):
     return None
 
 
-def describe(text):
+CS_WORDS = (r"(?:public|private|protected|internal|static|virtual|override|abstract|sealed|async|"
+            r"extern|unsafe|new|partial|readonly|required|file|ref)")
+CS_TYPE = r"(?:\([^()]*\)|[A-Za-z_][\w.]*(?:<.*>)?)[\[\],?]*"      # int, List<T>, (int, int)
+CS_KINDS = re.compile(rf"^(?:{CS_WORDS}\s+)*(class|struct|interface|enum|record(?:\s+(?:class|struct))?|"
+                      r"delegate|event)\s+(.+)$")
+# A method needs either a word like `public` or a type in front of its name.
+CS_METHOD = re.compile(rf"^(?!(?:await|return|new|throw|else|yield|case|goto|when)\b)"
+                       rf"(?:(?:{CS_WORDS}\s+)+(?:{CS_TYPE}\s+)?|{CS_TYPE}\s+)"
+                       r"([A-Za-z_]\w*)\s*(?:<[\w\s,]*>)?\s*\((?:[^;]*)$|"
+                       rf"^(?!(?:await|return|new|throw|else|yield|case|goto|when)\b)(?:{CS_WORDS}\s+)*{CS_TYPE}\s+"
+                       r"([A-Za-z_]\w*)\s*(?:<[\w\s,]*>)?\s*\([^=]*\)\s*=>.*$")
+CS_PROPERTY = re.compile(rf"^(?:{CS_WORDS}\s+)+{CS_TYPE}\s+([A-Za-z_]\w*)\s*(?:\{{\s*(?:get|set|init)\b.*|=>.*)$")
+
+
+def csharp(s):
+    """Lines that mean something of their own in C#."""
+    found = re.match(r"^(?:global\s+)?using\s+(?:static\s+)?([\w.]+)$|^(?:global\s+)?using\s+\w+\s*=\s*([\w.<>]+)$", s)
+    if found:
+        return "other", f"Uses the names in `{found.group(1) or found.group(2)}`"
+    found = re.match(r"^namespace\s+([\w.]+)", s)
+    if found:
+        return "other", f"Puts what follows in the namespace `{found.group(1)}`"
+    found = re.match(r"^\[(.+)\]$", s)
+    if found and re.match(r"^[A-Z]\w*(\(|\]|,|$)", found.group(1)):
+        return "other", f"Marks what follows with `{short(found.group(1))}`"
+    found = CS_KINDS.match(s)
+    if found:
+        kind, rest = found.groups()
+        if kind in ("delegate", "event"):
+            words = re.split(r"[({=;]", rest)[0].split()
+            return "other", f"Declares the {kind} `{short(words[-1] if words else rest)}`"
+        name = re.match(r"[\w]+(?:<[\w\s,]*>)?", rest)
+        return "def", f"Defines the {kind.split()[0]} `{name.group(0) if name else short(rest)}`"
+    found = re.match(r"^(?:await\s+)?using\s*\((.+)\)\s*\{?$", s)
+    if found:
+        return "other", f"Uses `{short(found.group(1))}`, and closes it after the block"
+    found = re.match(r"^lock\s*\((.+)\)\s*\{?$", s)
+    if found:
+        return "other", f"Takes the lock on `{short(found.group(1))}`"
+    found = re.match(r"^fixed\s*\((.+)\)\s*\{?$", s)
+    if found:
+        return "other", f"Holds `{short(found.group(1))}` still in memory"
+    if s.rstrip("{ ") in ("unsafe", "checked", "unchecked"):
+        return "other", "Runs this block"
+    found = re.match(r"^yield\s+return\s+(.+)$", s)
+    if found:
+        return "return", f"Hands out `{short(found.group(1))}`, then pauses here"
+    if s == "yield break":
+        return "return", "Ends the sequence"
+    found = re.match(r"^goto\s+(.+)$", s)
+    if found:
+        return "other", f"Jumps to `{short(found.group(1))}`"
+    found = re.match(r"^where\s+(\w+)\s*:", s)
+    if found:
+        return "other", f"Limits what `{found.group(1)}` can be"
+    found = re.match(r"^(?:[\w<>?\[\].]+\s+)?([A-Za-z_]\w*)\s*=\s*(.+?)\s+switch\s*\{?$", s)
+    if found:
+        return "assign", f"Picks a value by what `{short(found.group(2), 30)}` is, and stores it in `{found.group(1)}`"
+    found = re.match(r"^return\s+(.+?)\s+switch\s*\{?$", s)
+    if found:
+        return "return", f"Picks the result by what `{short(found.group(1))}` is"
+    found = re.match(r"^(_|not\s+[\w.]+|[<>]=?\s*[\w.'-]+|\"[^\"]*\"|'[^']*'|-?\d[\d.]*|"
+                     r"[A-Z]\w*(?:\.\w+)*(?:\s+[a-z_]\w*)?(?:\s+when\s+.+?)?)\s*=>\s*(.+?),?$", s)
+    if found:
+        what = "anything else" if found.group(1) == "_" else f"`{short(found.group(1), 30)}`"
+        return "other", f"For {what}, gives `{short(found.group(2), 40)}`"
+    found = re.match(r"^from\s+(\w+)\s+in\s+(.+)$", s)
+    if found:
+        return "other", f"Query: takes each `{found.group(1)}` in `{short(found.group(2))}`"
+    found = re.match(r"^(where|select|orderby|group|join|let)\s+(.+)$", s)
+    if found:
+        word = {"where": "keeps those where", "select": "produces", "orderby": "sorts by",
+                "group": "groups", "join": "joins", "let": "names"}[found.group(1)]
+        return "other", f"Query: {word} `{short(found.group(2))}`"
+    found = CS_PROPERTY.match(s)
+    if found:
+        return "def", f"Defines the property `{found.group(1)}`"
+    found = CS_METHOD.match(s)
+    if found:
+        return "def", f"Defines the function `{found.group(1) or found.group(2)}`"
+    return None
+
+
+def describe(text, language=""):
     """(kind, sentence) for one line of code with comments removed."""
     s = text.strip().rstrip(";").strip()
+    if language == "cs":
+        s = re.sub(r"^await\s+(?=foreach\b)", "", s)
     match = CONTROL.match(s)
+    if language == "cs":
+        if match and match.group(1) in ("select", "match", "loop", "begin", "until", "unless",
+                                        "elsif", "elif", "rescue"):
+            match = None                    # ordinary words in C#
+        special = None if match else csharp(s)
+        if special:
+            return special
     if match:
         word = " ".join(match.group(1).split())
         what = short(condition(s, match.group(1)).rstrip("{").strip()) if word not in (
@@ -213,7 +323,7 @@ def describe(text):
         verb = "Calls" if CALL.match(value) else "Works out"
         return "assign", f"{verb} `{value}` and stores it in `{name}`"
     if CALL.match(s):
-        if re.match(r"^(console\.\w+|print|puts|printf|println!|System\.out\.print\w*|fmt\.Print\w*)\b", s):
+        if PRINTS.match(s):
             return "call", "Prints to the console"
         return "call", f"Calls `{short(s)}`"
     if re.match(r"^(?:[\w:<>\*&\[\]]+\s+)+[A-Za-z_]\w*(\[[^\]]*\])?$", s):
@@ -253,8 +363,8 @@ def header_line(lines, line):
     return line
 
 
-def title_for(statements):
-    kinds = [describe(s) for s in statements]
+def title_for(statements, language=""):
+    kinds = [describe(s, language) for s in statements]
     first_kind, first_text = kinds[0]
     first = statements[0].strip()
     target = re.search(r"`(.*)`", first_text)
@@ -270,7 +380,8 @@ def title_for(statements):
     if first_kind == "match":
         return f"Choose by {target}"
     if first_kind == "def":
-        return "Define " + (DEFINES.match(first).group(2) or "a block")
+        named = DEFINES.match(first)
+        return "Define " + ((named.group(2) if named and language != "cs" else target) or "a block")
     if kinds[-1][0] == "return":
         return "Return the result" if len(kinds) == 1 else "Finish and return"
     if first_kind == "raise":
@@ -318,7 +429,8 @@ def function(info, header):
             groups[-1]["texts"].append(code[i])
         previous_compound = compound
     return {"doc": "", "sections": [
-        {"start": g["start"] + 1, "end": g["end"] + 1, "title": g["comment"] or title_for(g["texts"])}
+        {"start": g["start"] + 1, "end": g["end"] + 1,
+         "title": g["comment"] or title_for(g["texts"], info.get("language", ""))}
         for g in groups]}
 
 
@@ -330,7 +442,7 @@ def analyze(source, language):
         s = text.strip()
         if not s or re.match(r"^[{}()\[\];,]*$|^end\b|^#", s):
             continue
-        kind, sentence = describe(s)
+        kind, sentence = describe(s, language)
         note = {"kind": kind, "text": sentence}
         end = block_end(code, i)
         if end > i and kind in ("if", "for", "while"):
@@ -341,5 +453,5 @@ def analyze(source, language):
         # Only lines that certainly run are faded when they did not.
         if kind in ("if", "for", "while", "return", "raise", "assign", "call"):
             stmt[i + 1] = i + 1
-    return {"lines": lines, "code": code, "comments": comments,
+    return {"lines": lines, "code": code, "comments": comments, "language": language,
             "notes": notes, "stmt": stmt, "functions": {}}
